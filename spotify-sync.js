@@ -3,6 +3,7 @@
 if(document.documentElement.dataset.platform==='soundcloud')return;
 const API='https://api.github.com/repos/blevcord/ccc/contents/spotify-generator-state.json';
 const INTERVAL=20000;
+const TOKEN_SETUP_URL='https://github.com/settings/personal-access-tokens/new?name=Spotify-Generator-Sync&description=Private+music+history+sync&target_name=blevcord&expires_in=90&contents=write';
 let token='',connected=false,busy=false,timer=null,hasRemote=false;
 const $sync=id=>document.getElementById(id);
 const textEncode=x=>new TextEncoder().encode(x);
@@ -111,10 +112,11 @@ async function request(method='GET',body){
   headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','Content-Type':'application/json'},
   ...(body?{body:JSON.stringify(body)}:{})
  });
- if(response.status===404&&method==='GET')return null;
+ if(response.status===404)throw Error('GitHub Zugriff verweigert (404). Token muss Zugriff auf das private Repository blevcord/ccc haben. Beim Token «Only select repositories: ccc» wählen.');
  if(response.status===409||response.status===422){const e=Error('GitHub-Sync-Konflikt.');e.conflict=true;throw e}
  if(!response.ok){
-  if(response.status===401||response.status===403)throw Error('GitHub Token ungültig oder ohne Zugriff auf privates Repository ccc (HTTP '+response.status+').');
+  if(response.status===401)throw Error('GitHub Token ungültig oder abgelaufen (401). Bitte einen neuen Fine-grained Token erstellen.');
+  if(response.status===403)throw Error('GitHub Zugriff gesperrt (403). Token: Repository ccc, Contents = Read and write; eventuell Rate-Limit.');
   throw Error('GitHub HTTP '+response.status);
  }
  return response.json();
@@ -191,7 +193,7 @@ function init(){
  const panel=document.createElement('details');
  panel.id='spotifySyncPanel';
  panel.open=true;
- panel.innerHTML='<summary>GitHub Sync · Laptop ↔ PC</summary><p>Synchronisiert Spotify-Verlauf, Artists, Profilzuordnungen und Cache über dein privates GitHub-Repository <b>blevcord/ccc</b>. Die Daten beider Geräte werden zusammengeführt. Spotify-Zugangstokens werden niemals übertragen.</p><p id="spotifySyncStatus" role="status">Nicht verbunden.</p><label for="spotifySyncToken">Fine-grained GitHub Token (wie bei Creative OS)</label><input type="password" id="spotifySyncToken" autocomplete="off" placeholder="GitHub Token – nur für diese Sitzung"><div class="tools"><button id="spotifySyncConnect" type="button">GitHub verbinden & synchronisieren</button><button class="secondary" id="spotifySyncNow" type="button">Jetzt synchronisieren</button><button class="secondary" id="spotifySyncDisconnect" type="button">Trennen</button></div><p>Benötigt Schreibzugriff auf das private Repository ccc. Das Token bleibt nur im Arbeitsspeicher; nach Neuladen erneut verbinden. Der automatische Abgleich läuft während die Seite geöffnet ist ca. alle 20 Sekunden.</p>';
+ panel.innerHTML='<summary>GitHub Sync · Laptop ↔ PC</summary><p>Dein privater Spotify-Speicher ist bereits eingerichtet: <b>blevcord/ccc → spotify-generator-state.json</b>. Der Laptop- und PC-Verlauf werden zusammengeführt, nicht ersetzt.</p><p id="spotifySyncStatus" role="status">Nicht verbunden.</p><p><a href="'+TOKEN_SETUP_URL+'" target="_blank" rel="noopener noreferrer" class="action">Neuen GitHub-Token erstellen ↗</a></p><p><b>Einmalig in GitHub:</b> Resource owner: <code>blevcord</code> · Repository access: <code>Only select repositories → ccc</code> · Repository permissions: <code>Contents → Read and write</code>. Danach <b>Generate token</b> und den Token nur hier einfügen (nicht im Chat).</p><label for="spotifySyncToken">Fine-grained GitHub Token</label><input type="password" id="spotifySyncToken" autocomplete="off" spellcheck="false" placeholder="github_pat_…"><div class="tools"><button id="spotifySyncConnect" type="button">Verbinden & zusammenführen</button><button class="secondary" id="spotifySyncNow" type="button">Jetzt synchronisieren</button><button class="secondary" id="spotifySyncDisconnect" type="button">Trennen</button></div><p>Token bleibt nur bis zum Neuladen im Arbeitsspeicher. Deine Spotify-Anmeldung wird nicht synchronisiert. Automatischer Abgleich alle ca. 20 Sekunden, solange diese Seite geöffnet und GitHub verbunden ist.</p>';
  const backup=settings.querySelector('.settings-backup');
  if(backup)settings.insertBefore(panel,backup);else settings.appendChild(panel);
  const mini=document.createElement('div');
@@ -202,7 +204,7 @@ function init(){
  $sync('spotifySyncConnect').onclick=async()=>{
   const field=$sync('spotifySyncToken');
   const value=field.value.trim();field.value='';
-  if(!value){say('Bitte zuerst GitHub Token eingeben.');return}
+  if(!value){say('Bitte zuerst einen GitHub-Token erstellen und hier einfügen.');return}
   token=value;connected=false;hasRemote=false;
   await sync(true);
  };
