@@ -163,10 +163,13 @@ async function sync(first=false){
      const content=b64(textEncode(payload));
      await request('PUT',{message:'Sync Spotify Generator (history, artists, profiles and cache)',content,...(remote?{sha:remote.sha}:{})});
     }
-    // Re-read local changes made during the network calls on the next automatic cycle.
-    applyMerged(merged);
+    // Preserve new shuffles made while the GitHub network request was in flight.
+    // They will be pushed in the next cycle rather than overwritten by an older snapshot.
+    const latest=mergeData(merged,snapshot());
+    applyMerged(latest);
     connected=true;hasRemote=true;
-    say('Synchronisiert · '+merged.history.length+' Songs · '+merged.artists.length+' Artists · '+new Date().toLocaleTimeString('de-CH'));
+    const pending=!equal(latest,merged);
+    say((pending?'Lokal gesichert, nächster GitHub-Abgleich folgt':'Synchronisiert')+' · '+latest.history.length+' Songs · '+latest.artists.length+' Artists · '+new Date().toLocaleTimeString('de-CH'));
     if(!timer)timer=setInterval(()=>sync(false),INTERVAL);
     return;
    }catch(e){if(e.conflict&&attempt<2)continue;throw e}
