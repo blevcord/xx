@@ -385,4 +385,4 @@ $('importHistory').onchange=async()=>{
 };
 $('restore').onchange=async()=>{try{let j=JSON.parse(await $('restore').files[0].text());if(!Array.isArray(j.artists)||!j.artists.every(x=>typeof x==='string')||!Array.isArray(j.history)||!j.history.every(x=>typeof x.artist==='string'&&typeof x.name==='string'))throw Error('Ungültiges Backup');if(!confirm('Artists und Verlauf aus Backup übernehmen?'))return;artists=j.artists;history=j.history;profiles=j.profiles||{};cache=j.cache||{};put('history',history);put('v4profiles',profiles);persist();saveArtists()}catch(e){alert(e.message)}};refreshDashboard();
 
-</script><script src="spotify-sync.js?v=20261204"></script><script src="soundcloud-sources.js"></script><script src="soundcloud-app.js?v=history-fix-20261124"></script></html>
+</script><script src="spotify-sync.js?v=20261204-setup"></script><script src="soundcloud-sources.js"></script><script src="soundcloud-app.js?v=history-fix-20261124"></script></html>
