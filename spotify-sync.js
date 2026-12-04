@@ -3,9 +3,64 @@
 if(document.documentElement.dataset.platform==='soundcloud')return;
 const API='https://api.github.com/repos/blevcord/ccc/contents/spotify-generator-state.json';
 const INTERVAL=20000;
+const REMEMBER_KEY='spotify-github-remembered-token-v1';
+const SECRET_DB='spotify-generator-secure-storage-v1';
 const TOKEN_SETUP_URL='https://github.com/settings/personal-access-tokens/new?name=Spotify-Generator-Sync&description=Private+music+history+sync&target_name=blevcord&expires_in=90&contents=write';
 let token='',connected=false,busy=false,timer=null,hasRemote=false;
 const $sync=id=>document.getElementById(id);
+/* Optional remembered GitHub login: AES-GCM ciphertext in localStorage and a
+   non-exportable device key in IndexedDB. The actual PAT never goes to the repo.
+   As with any browser-side credential, only enable it on trusted personal devices. */
+function openSecretDb(){
+ return new Promise((resolve,reject)=>{
+  if(!window.indexedDB){reject(Error('Dieser Browser unterstützt keine dauerhafte sichere Anmeldung.'));return}
+  const req=indexedDB.open(SECRET_DB,1);
+  req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('keys'))req.result.createObjectStore('keys')};
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=()=>reject(req.error||Error('Browser-Speicher nicht verfügbar.'));
+ });
+}
+async function deviceSecretKey(create){
+ const db=await openSecretDb();
+ try{
+  const key=await new Promise((resolve,reject)=>{
+   const req=db.transaction('keys','readonly').objectStore('keys').get('github');
+   req.onsuccess=()=>resolve(req.result||null);
+   req.onerror=()=>reject(req.error);
+  });
+  if(key||!create)return key;
+  const generated=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  await new Promise((resolve,reject)=>{
+   const t=db.transaction('keys','readwrite');
+   t.objectStore('keys').put(generated,'github');
+   t.oncomplete=()=>resolve();
+   t.onerror=()=>reject(t.error||Error('Schlüssel konnte nicht gespeichert werden.'));
+  });
+  return generated;
+ }finally{db.close()}
+}
+async function saveRememberedToken(value){
+ const key=await deviceSecretKey(true),iv=crypto.getRandomValues(new Uint8Array(12));
+ const bytes=new TextEncoder().encode(value);
+ const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,bytes));
+ localStorage.setItem(REMEMBER_KEY,JSON.stringify({v:1,iv:b64(iv),data:b64(encrypted)}));
+}
+async function loadRememberedToken(){
+ const saved=localStorage.getItem(REMEMBER_KEY);
+ if(!saved)return '';
+ try{
+  const entry=JSON.parse(saved);
+  if(entry.v!==1)throw Error('Unbekannte gespeicherte Verbindung.');
+  const key=await deviceSecretKey(false);
+  if(!key)throw Error('Gespeicherter Geräteschlüssel fehlt.');
+  const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(entry.iv)},key,unb64(entry.data));
+  return new TextDecoder().decode(raw);
+ }catch(e){
+  localStorage.removeItem(REMEMBER_KEY);
+  throw Error('Gespeicherte GitHub-Anmeldung nicht lesbar. Bitte einmal neu verbinden.');
+ }
+}
+function forgetRememberedToken(){localStorage.removeItem(REMEMBER_KEY)}
 const textEncode=x=>new TextEncoder().encode(x);
 const textDecode=x=>new TextDecoder().decode(x);
 function b64(bytes){
@@ -157,7 +212,7 @@ async function sync(first=false){
     const local=snapshot();
     if(!remote&&first&&!hasRemote){
      const yes=confirm('Noch kein Spotify-Sync auf GitHub gefunden. Ersten privaten Sync aus DIESEM Browser erstellen? Verwende am besten zuerst deinen Laptop mit dem vollständigen Verlauf.');
-     if(!yes){disconnect('Nicht verbunden – lokale Daten unverändert.');return}
+     if(!yes){disconnect('Nicht verbunden – lokale Daten unverändert.',false);return}
     }
     const merged=remote?mergeData(remote.data,local):local;
     if(!remote||!equal(merged,remote.data)){
@@ -179,11 +234,12 @@ async function sync(first=false){
  }catch(e){
   connected=false;
   say(e.message+' · lokale Daten bleiben erhalten');
-  if(first)disconnect(e.message+' · lokale Daten bleiben erhalten');
+  if(first)disconnect(e.message+' · lokale Daten bleiben erhalten',false);
  }finally{busy=false}
 }
-function disconnect(message='Nicht verbunden.'){
+function disconnect(message='Nicht verbunden.',forget=true){
  token='';connected=false;hasRemote=false;
+ if(forget)forgetRememberedToken();
  if(timer){clearInterval(timer);timer=null}
  say(message);
 }
@@ -193,7 +249,7 @@ function init(){
  const panel=document.createElement('details');
  panel.id='spotifySyncPanel';
  panel.open=true;
- panel.innerHTML='<summary>GitHub Sync · Laptop ↔ PC</summary><p>Dein privater Spotify-Speicher ist bereits eingerichtet: <b>blevcord/ccc → spotify-generator-state.json</b>. Der Laptop- und PC-Verlauf werden zusammengeführt, nicht ersetzt.</p><p id="spotifySyncStatus" role="status">Nicht verbunden.</p><p><a href="'+TOKEN_SETUP_URL+'" target="_blank" rel="noopener noreferrer" class="action">Neuen GitHub-Token erstellen ↗</a></p><p><b>Einmalig in GitHub:</b> Resource owner: <code>blevcord</code> · Repository access: <code>Only select repositories → ccc</code> · Repository permissions: <code>Contents → Read and write</code>. Danach <b>Generate token</b> und den Token nur hier einfügen (nicht im Chat).</p><label for="spotifySyncToken">Fine-grained GitHub Token</label><input type="password" id="spotifySyncToken" autocomplete="off" spellcheck="false" placeholder="github_pat_…"><div class="tools"><button id="spotifySyncConnect" type="button">Verbinden & zusammenführen</button><button class="secondary" id="spotifySyncNow" type="button">Jetzt synchronisieren</button><button class="secondary" id="spotifySyncDisconnect" type="button">Trennen</button></div><p>Token bleibt nur bis zum Neuladen im Arbeitsspeicher. Deine Spotify-Anmeldung wird nicht synchronisiert. Automatischer Abgleich alle ca. 20 Sekunden, solange diese Seite geöffnet und GitHub verbunden ist.</p>';
+ panel.innerHTML='<summary>GitHub Sync · Laptop ↔ PC</summary><p>Dein privater Spotify-Speicher ist bereits eingerichtet: <b>blevcord/ccc → spotify-generator-state.json</b>. Der Laptop- und PC-Verlauf werden zusammengeführt, nicht ersetzt.</p><p id="spotifySyncStatus" role="status">Nicht verbunden.</p><p><a href="'+TOKEN_SETUP_URL+'" target="_blank" rel="noopener noreferrer" class="action">Neuen GitHub-Token erstellen ↗</a></p><p><b>Einmalig in GitHub:</b> Resource owner: <code>blevcord</code> · Repository access: <code>Only select repositories → ccc</code> · Repository permissions: <code>Contents → Read and write</code>. Danach <b>Generate token</b> und den Token nur hier einfügen (nicht im Chat).</p><label for="spotifySyncToken">Fine-grained GitHub Token</label><input type="password" id="spotifySyncToken" autocomplete="off" spellcheck="false" placeholder="github_pat_…"><label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:6px 0 16px"><input type="checkbox" id="spotifySyncRemember" style="width:auto!important;margin:0;flex:none" checked> Auf diesem privaten Gerät verbunden bleiben</label><div class="tools"><button id="spotifySyncConnect" type="button">Verbinden & zusammenführen</button><button class="secondary" id="spotifySyncNow" type="button">Jetzt synchronisieren</button><button class="secondary" id="spotifySyncDisconnect" type="button">Trennen</button></div><p>Wenn aktiviert, wird der GitHub-Token verschlüsselt auf diesem Browsergerät gespeichert und nach dem Neuladen wiederverwendet. Nur auf eigenen, vertrauenswürdigen Geräten verwenden. Mit «Trennen» wird die gespeicherte Anmeldung gelöscht. Deine Spotify-Anmeldung wird nicht synchronisiert. Automatischer Abgleich alle ca. 20 Sekunden, solange die Seite geöffnet ist.</p>';
  const backup=settings.querySelector('.settings-backup');
  if(backup)settings.insertBefore(panel,backup);else settings.appendChild(panel);
  const mini=document.createElement('div');
@@ -207,11 +263,33 @@ function init(){
   if(!value){say('Bitte zuerst einen GitHub-Token erstellen und hier einfügen.');return}
   token=value;connected=false;hasRemote=false;
   await sync(true);
+  if(connected&&$sync('spotifySyncRemember').checked){
+   try{await saveRememberedToken(value)}
+   catch(e){say('Synchronisiert, aber Login konnte nicht dauerhaft gespeichert werden: '+e.message)}
+  }else if(connected){forgetRememberedToken()}
  };
  $sync('spotifySyncNow').onclick=()=>{if(!token)say('Bitte zuerst GitHub verbinden.');else sync(false)};
  $sync('spotifySyncDisconnect').onclick=()=>disconnect();
+ $sync('spotifySyncRemember').onchange=async()=>{
+  if(!$sync('spotifySyncRemember').checked){forgetRememberedToken();return}
+  if(token&&connected){
+   try{await saveRememberedToken(token)}
+   catch(e){say('Login konnte nicht dauerhaft gespeichert werden: '+e.message)}
+  }
+ };
  $sync('spotifySyncQuick').onclick=()=>{const tab=document.querySelector('#nav button[data-tab="settings"]');if(tab)tab.click();panel.open=true;panel.scrollIntoView({behavior:'smooth',block:'center'})};
  window.addEventListener('pagehide',()=>{if(timer){clearInterval(timer);timer=null}});
+ (async()=>{
+  if(!localStorage.getItem(REMEMBER_KEY))return;
+  say('Gespeicherte GitHub-Verbindung wird wiederhergestellt …');
+  try{
+   const remembered=await loadRememberedToken();
+   if(!remembered)return;
+   token=remembered;
+   await sync(false);
+   if(!connected)say('Automatische Verbindung fehlgeschlagen. Bitte die Fehlermeldung prüfen oder Token erneuern.');
+  }catch(e){say(e.message)}
+ })();
 }
 init();
 })();
