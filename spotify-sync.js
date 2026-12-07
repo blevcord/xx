@@ -100,10 +100,11 @@ function say(message){
 function valid(d){
  if(!d||d.version!==1||!Array.isArray(d.artists)||!Array.isArray(d.history)||!d.profiles||typeof d.profiles!=='object'||Array.isArray(d.profiles)||!d.cache||typeof d.cache!=='object'||Array.isArray(d.cache))throw Error('GitHub-Sync-Datei hat ein ungültiges Format. Lokale Daten bleiben erhalten.');
  if(!d.artists.every(x=>typeof x==='string')||!d.history.every(x=>x&&typeof x==='object'&&typeof x.name==='string'&&typeof x.artist==='string'))throw Error('GitHub-Sync enthält ungültige Artists oder Songs.');
+ if(d.artistChoices!==undefined&&(!d.artistChoices||typeof d.artistChoices!=='object'||Array.isArray(d.artistChoices)||Object.values(d.artistChoices).some(x=>!x||!['active','removed'].includes(x.state)||!Number.isFinite(Number(x.at)))))throw Error('GitHub-Sync enthält ungültige Artist-Ausnahmen.');
  return d;
 }
 function snapshot(){
- return {version:1,artists:Array.isArray(artists)?artists.slice():[],history:Array.isArray(history)?history.slice():[],profiles:{...profiles},cache:{...cache},historyEpoch:Number(read('spotifyHistoryEpoch',0))||0};
+ return {version:1,artists:Array.isArray(artists)?artists.slice():[],history:Array.isArray(history)?history.slice():[],profiles:{...profiles},cache:{...cache},historyEpoch:Number(read('spotifyHistoryEpoch',0))||0,artistChoices:{...(artistChoices||{})}};
 }
 function normName(x){return String(x||'').normalize('NFKC').trim().toLowerCase()}
 function mergeItems(a,b,idField){
@@ -137,6 +138,19 @@ function mergeCache(left,right){
 }
 function mergeData(remote,local){
  const epoch=Math.max(Number(remote.historyEpoch)||0,Number(local.historyEpoch)||0);
+ const choiceMap={};
+ // Latest explicit decision wins across devices. Removal is preferred on an
+ // exact timestamp tie, so a stale artist list cannot resurrect an unwanted artist.
+ for(const source of [remote.artistChoices||{},local.artistChoices||{}]){
+  for(const [raw,event] of Object.entries(source)){
+   const k=normName(raw);
+   if(!k||!event||!['active','removed'].includes(event.state))continue;
+   const at=Number(event.at)||0;
+   const prev=choiceMap[k];
+   if(!prev||at>prev.at||(at===prev.at&&event.state==='removed'))
+    choiceMap[k]={state:event.state,at};
+  }
+ }
  const artistMap=new Map();
  for(const n of [...remote.artists,...local.artists]){
   if(typeof n!=='string'||!n.trim())continue;
@@ -158,7 +172,7 @@ function mergeData(remote,local){
   songs.push(t);
  }
  songs.sort((a,b)=>(Number(a.drawnAt)||0)-(Number(b.drawnAt)||0));
- return {version:1,artists:[...artistMap.values()],history:songs,profiles:{...local.profiles,...remote.profiles},cache:mergeCache(remote.cache,local.cache),historyEpoch:epoch};
+ return {version:1,artists:[...artistMap.values()].filter(n=>choiceMap[normName(n)]?.state!=='removed'),history:songs,profiles:{...local.profiles,...remote.profiles},cache:mergeCache(remote.cache,local.cache),historyEpoch:epoch,artistChoices:choiceMap};
 }
 function equal(a,b){return JSON.stringify(a)===JSON.stringify(b)}
 async function request(method='GET',body){
@@ -194,9 +208,10 @@ function applyMerged(data){
  put('artists',data.artists);
  put('v4profiles',data.profiles);
  put('spotifyHistoryEpoch',data.historyEpoch);
+ put('spotifyArtistChoicesV1',data.artistChoices||{});
  let cacheSaved=true;
  try{put('v2cache',data.cache)}catch(e){cacheSaved=false;console.warn('GitHub sync: cache exceeded browser storage',e)}
- history=data.history;artists=data.artists;profiles=data.profiles;
+ history=data.history;artists=data.artists;profiles=data.profiles;artistChoices=data.artistChoices||{};
  if(cacheSaved)cache=data.cache;
  render();refreshDashboard();
  if(!cacheSaved)say('Verlauf synchronisiert, aber der Spotify-Cache ist für diesen Browser zu gross.');
