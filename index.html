@@ -200,10 +200,19 @@ html[data-platform="soundcloud"] #spotifyMain,html:not([data-platform="soundclou
  <button data-sc-tab="settings">Einstellungen</button>
 </nav>
 <section data-sc-panel="shuffle" class="sc-home">
- <header class="sc-section-heading"><small>01 / DISCOVERY</small><h2>Shuffle.</h2><p>Ein zufälliger SoundCloud-Account oder eine Playlist, dann ein zufälliger ungehörter Track. Archive und Reuploads zählen genauso.</p></header>
+ <header class="sc-section-heading"><small>01 / DISCOVERY</small><h2>Shuffle.</h2><p>Dieselbe Artist-Liste wie Spotify: Ein zufälliger Artist, dann ein zufälliger ungehörter Song aus allen verknüpften SoundCloud-Accounts, Archiven und Playlists.</p></header>
+ <div class="sc-card" style="margin:12px 0 18px">
+  <label for="scShuffleScope">Shuffle-Modus</label>
+  <select id="scShuffleScope"><option value="all">Alle Artists – wie Spotify</option><option value="artist">Nur einen Artist shufflen</option></select>
+  <div id="scTargetArtistWrap" hidden style="margin-top:12px">
+   <label for="scTargetArtist">Artist aus der Spotify-Liste wählen</label>
+   <input id="scTargetArtist" list="scTargetCandidates" autocomplete="off" placeholder="Artist-Name">
+   <datalist id="scTargetCandidates"></datalist>
+  </div>
+ </div>
  <div class="sc-kpi-row">
    <div><b id="scTotalSources">0</b><span>Quellen</span></div>
-   <div><b id="scReadySources">0</b><span>Spielbereit</span></div>
+   <div><b id="scReadySources">0</b><span>Artists spielbereit</span></div>
    <div><b id="scTotalTracks">0</b><span>Tracks</span></div>
    <div><b id="scUnheard">0</b><span>Ungehört</span></div>
    <div><b id="scPlayedCount">0</b><span>Gezogen</span></div>
@@ -221,18 +230,23 @@ html[data-platform="soundcloud"] #spotifyMain,html:not([data-platform="soundclou
    </div>
   </div>
  </div>
- <div id="scMessage" role="status" aria-live="polite" class="sc-status">Quellen aus deiner bisherigen Sammlung sind eingetragen. Shuffle zieht aus bereits importierten Titeln.</div>
+ <div id="scMessage" role="status" aria-live="polite" class="sc-status">SoundCloud nutzt denselben Artist-Pool wie Spotify. Verknüpfe Accounts und importiere ihre Songs im Tab «Accounts &amp; Playlists».</div>
  <iframe id="scWidget" hidden title="SoundCloud Player" allow="autoplay" class="sc-player"></iframe>
  <div class="sc-bottom-actions"><button class="secondary" id="scAutoCheck">Quellen automatisch prüfen &amp; Shuffle starten</button><p>SoundCloud kann nicht jede Account-Discografie automatisch auslesen. Öffentliche Einzeltracks und Playlists sind zuverlässiger.</p></div>
 </section>
 <section data-sc-panel="accounts" hidden>
- <header class="sc-section-heading"><small>02 / SOURCES</small><h2>Accounts &amp; Playlists.</h2><p>Hier zählt der Upload-Account, nicht der Artist. Deine bereits recherchierten Archive-Links sind übernommen.</p></header>
+ <header class="sc-section-heading"><small>02 / SOURCES</small><h2>Artist-Accounts &amp; Playlists.</h2><p>Ordne einem Artist beliebig viele SoundCloud-Accounts, Archive, Playlists oder Einzeltracks zu. Die Artist-Liste kommt direkt aus deinem Spotify-Generator.</p></header>
  <div class="sc-card">
-  <h3>Mehrere Quellen hinzufügen</h3><p>SoundCloud-Account-, Playlist- oder Track-Links untereinander einfügen. Alle werden separat für den Shuffle berücksichtigt.</p>
-  <textarea id="scBulkLinks" rows="5" spellcheck="false" placeholder="https://soundcloud.com/account&#10;https://soundcloud.com/uploader/sets/playlist&#10;https://soundcloud.com/uploader/track"></textarea>
-  <div class="sc-actions"><button id="scAddSources">Quellen hinzufügen</button><button class="secondary" id="scImportAll">Neue Quellen importieren</button><button class="secondary" id="scStopImport">Import stoppen</button></div>
+  <h3>SoundCloud-Links einem Artist zuordnen</h3><p id="scSpotifyArtistCount">Spotify-Artists werden geladen …</p>
+  <label for="scArtistPick">Artist aus deiner Spotify-Liste</label>
+  <input id="scArtistPick" list="scArtistCandidates" autocomplete="off" placeholder="z. B. Bladee oder Che" style="margin-bottom:12px">
+  <datalist id="scArtistCandidates"></datalist>
+  <label for="scBulkLinks">Ein oder mehrere Links für diesen Artist (ein Link pro Zeile)</label>
+  <textarea id="scBulkLinks" rows="5" spellcheck="false" placeholder="https://soundcloud.com/artist&#10;https://soundcloud.com/artist-archive&#10;https://soundcloud.com/uploader/sets/artist-unreleased"></textarea>
+  <div class="sc-actions"><button id="scAddSources">Links mit Artist verknüpfen</button><button class="secondary" id="scImportAll">Neue Quellen importieren</button><button class="secondary" id="scStopImport">Import stoppen</button></div>
+  <p>Du kannst so viele Accounts pro Artist verbinden, wie du möchtest. Nach dem Hinzufügen einmal «Neue Quellen importieren» drücken. Ohne erfolgreiche öffentliche Track-Einlesung kann die Quelle noch nicht geshuffelt werden.</p>
  </div>
- <div class="sc-card"><div class="sc-card-top"><div><h3>Deine Quellen</h3><p id="scSourceSummary"></p></div></div>
+ <div class="sc-card"><div class="sc-card-top"><div><h3>Deine Quellen</h3><p id="scSourceSummary"></p></div></div><p>Ältere Quellen ohne Artist-Zuordnung kannst du direkt über «Artist zuordnen» zuweisen. Nichts wird automatisch einem unklaren Artist zugeschrieben.</p>
  <div class="sc-actions"><input id="scSourceSearch" placeholder="Account oder Playlist suchen"><select id="scSourceFilter"><option value="all">Alle</option><option value="ready">Songs vorhanden</option><option value="new">Nicht geprüft</option><option value="failed">Importfehler</option></select></div>
  <div id="scSourcesList" class="sc-source-list"></div></div>
 </section>
@@ -244,7 +258,7 @@ html[data-platform="soundcloud"] #spotifyMain,html:not([data-platform="soundclou
  </div>
 </section>
 <section data-sc-panel="history" hidden>
- <header class="sc-section-heading"><small>04 / LISTENING LOG</small><h2>Verlauf.</h2><p>Getrennt von deinem Spotify-Verlauf. Dieselbe Song-ID wird nicht zweimal gezogen.</p></header>
+ <header class="sc-section-heading"><small>04 / LISTENING LOG</small><h2>Verlauf.</h2><p>Getrennt von deinem Spotify-Verlauf. Dieselbe SoundCloud-Song-ID wird nicht zweimal gezogen.</p></header>
  <div class="sc-card"><div class="sc-card-top"><div><h3>Gezogene Songs</h3><p id="scHistorySummary"></p></div><button type="button" id="scHistoryReset" class="secondary">Verlauf löschen</button></div><p class="sc-history-note">Löscht nur den SoundCloud-Shuffle-Verlauf. Deine gespeicherten Tracks, Accounts und dein Spotify-Verlauf bleiben erhalten.</p><p id="scHistoryNotice" class="sc-history-feedback" role="status" aria-live="polite"></p><div id="scHistoryList" class="sc-track-list"></div></div>
 </section>
 <section data-sc-panel="stats" hidden>
@@ -448,4 +462,4 @@ $('importHistory').onchange=async()=>{
 };
 $('restore').onchange=async()=>{try{let j=JSON.parse(await $('restore').files[0].text());if(!Array.isArray(j.artists)||!j.artists.every(x=>typeof x==='string')||!Array.isArray(j.history)||!j.history.every(x=>typeof x.artist==='string'&&typeof x.name==='string'))throw Error('Ungültiges Backup');if(!confirm('Artists und Verlauf aus Backup übernehmen?'))return;const beforeArtists=new Set(artists.map(norm));const afterArtists=new Set(j.artists.map(norm));for(const name of artists)if(!afterArtists.has(norm(name)))recordArtistChoice(name,'removed');for(const name of j.artists)if(!beforeArtists.has(norm(name)))recordArtistChoice(name,'active');artists=j.artists;history=j.history;profiles=j.profiles||{};cache=j.cache||{};put('history',history);put('v4profiles',profiles);persist();saveArtists()}catch(e){alert(e.message)}};refreshDashboard();
 
-</script><script src="spotify-sync.js?v=20261207-artist-removal-v1"></script><script src="soundcloud-sources.js"></script><script src="soundcloud-app.js?v=history-fix-20261124"></script></html>
+</script><script src="spotify-sync.js?v=20261207-artist-removal-v1"></script><script src="soundcloud-sources.js"></script><script src="soundcloud-app.js?v=spotify-artists-multi-account-20261210"></script></html>
