@@ -291,22 +291,33 @@ function sourceRow(source){
  const name=document.createElement("strong");name.textContent=source.label;
  const meta=document.createElement("small");
  const count=sourceTracks(source).length;
- meta.textContent=source.type+" · "+count+" Songs · "+({ready:"Bereit",failed:"Nicht lesbar",new:"Noch nicht importiert",loading:"Wird gelesen"}[source.status]||"Neu");
+ meta.textContent=(source.artist||"Nicht zugeordnet")+" · "+source.type+" · "+count+" Songs · "+({ready:"Bereit",failed:"Nicht lesbar",new:"Noch nicht importiert",loading:"Wird gelesen"}[source.status]||"Neu");
  if(source.error)meta.title=source.error;
  info.append(name,meta);
  const actions=document.createElement("div");actions.className="sc-source-actions";
  const open=document.createElement("a");open.href=source.url;open.target="_blank";open.rel="noopener noreferrer";open.textContent="Öffnen";
  const imp=document.createElement("button");imp.className="secondary";imp.textContent="Importieren";imp.disabled=isImporting||source.status==="loading";
  imp.onclick=async()=>{if(isImporting)return;isImporting=true;imp.disabled=true;state("Lade "+source.label+" …");try{let r=await importSource(source);state(r.added+" neue Tracks aus "+source.label+" gespeichert.")}catch(e){state(source.label+": "+e.message)}finally{isImporting=false;renderSources()}};
+ const assign=document.createElement("button");assign.className="secondary";assign.textContent=source.artist?"Artist: "+source.artist:"Artist zuordnen";
+ assign.title="Diesen SoundCloud-Link einem Artist aus deiner Spotify-Liste zuordnen.";
+ assign.onclick=()=>{
+  const typed=prompt("Artist aus deiner Spotify-Artist-Liste eingeben (leer = Zuordnung entfernen):",source.artist||"");
+  if(typed===null)return;
+  if(!typed.trim()){source.artist="";save(K.sources,sources);renderSources();updateKPIs();return}
+  const match=knownArtist(typed);
+  if(!match){state("Artist nicht in deiner Spotify-Liste gefunden: "+typed+". Füge ihn zuerst dort hinzu.");return}
+  source.artist=match;save(K.sources,sources);renderSources();updateKPIs();state(source.label+" → "+match+" zugeordnet.");
+ };
  const rename=document.createElement("button");rename.className="secondary";rename.textContent="Name";rename.onclick=()=>{let label=prompt("Name für Account/Playlist:",source.label);if(label===null||!label.trim())return;source.label=label.trim().slice(0,100);save(K.sources,sources);renderSources()};
  const remove=document.createElement("button");remove.className="secondary";remove.textContent="×";remove.title="Quelle entfernen; Songs und Verlauf bleiben erhalten.";remove.onclick=()=>{if(!confirm(source.label+" aus den Quellen entfernen? Bereits importierte Songs bleiben in deiner Library."))return;sources=sources.filter(s=>s!==source);save(K.sources,sources);renderSources();updateKPIs()};
- actions.append(open,imp,rename,remove);div.append(info,actions);return div
+ actions.append(open,imp,assign,rename,remove);div.append(info,actions);return div
 }
 function renderSources(){
  const root=$("scSourcesList");root.replaceChildren();
  const q=n($("scSourceSearch").value),filter=$("scSourceFilter").value;
- let items=sources.filter(s=>n(s.label+" "+s.url).includes(q)&&(filter==="all"||(filter==="ready"?sourceTracks(s).length>0:filter==="new"?s.status==="new":s.status==="failed")));
- $("scSourceSummary").textContent=items.length+" von "+sources.length+" Quellen · "+sources.filter(s=>s.status==="ready").length+" erfolgreich gelesen";
+ let items=sources.filter(s=>n(s.label+" "+s.url+" "+s.artist).includes(q)&&(filter==="all"||(filter==="ready"?sourceTracks(s).length>0:filter==="new"?s.status==="new":s.status==="failed")));
+ const mapped=sources.filter(s=>s.artist&&knownArtist(s.artist)).length;
+ $("scSourceSummary").textContent=items.length+" von "+sources.length+" Links · "+mapped+" Artists zugeordnet · "+(sources.length-mapped)+" nicht im Shuffle (ohne Zuordnung)";
  for(const s of items.slice(0,250))root.append(sourceRow(s));
  if(items.length>250){let p=document.createElement("p");p.textContent="250 Quellen sichtbar. Suche nach weiteren.";root.append(p)}
 }
@@ -352,7 +363,7 @@ function renderStats(){
  const heard=historySet(),time=history.filter(t=>Number.isFinite(t.drawnAt));
  const counts=new Map();for(const t of history){let k=t.sourceLabel||t.sourceUrl||"Frühere Library";counts.set(k,(counts.get(k)||0)+1)}
  statBar("scTopSources",[...counts].sort((a,b)=>b[1]-a[1]));
- const c=[["Tracks insgesamt",library.length],["Noch nicht gezogen",library.filter(t=>!heard.has(String(t.id))).length],["Gezogene Songs",history.length],["Quellen",sources.length],["Lesbare Quellen",sources.filter(s=>sourceTracks(s).length).length],["Importfehler",sources.filter(s=>s.status==="failed").length],["Accounts",sources.filter(s=>s.type==="Account").length],["Playlists",sources.filter(s=>s.type==="Playlist").length]];
+ const c=[["Tracks insgesamt",library.length],["Noch nicht gezogen",library.filter(t=>!heard.has(String(t.id))).length],["Gezogene Songs",history.length],["Quellen",sources.length],["Artists verlinkt",new Set(sources.map(s=>n(s.artist)).filter(k=>k&&spotifyArtists().some(a=>n(a)===k))).size],["Lesbare Quellen",sources.filter(s=>sourceTracks(s).length).length],["Importfehler",sources.filter(s=>s.status==="failed").length],["Accounts",sources.filter(s=>s.type==="Account").length],["Playlists",sources.filter(s=>s.type==="Playlist").length]];
  const grid=$("scStatsNumbers");grid.replaceChildren();
  for(const [label,value]of c){const card=document.createElement("div");card.className="sc-stat-number";const big=document.createElement("b");big.textContent=value.toLocaleString("de-CH");const sub=document.createElement("small");sub.textContent=label;card.append(big,sub);grid.append(card)}
  statBar("scTrackSourceTypes",[["Accounts",sources.filter(s=>s.type==="Account").length],["Playlists",sources.filter(s=>s.type==="Playlist").length],["Einzelne Tracks",sources.filter(s=>s.type==="Track").length]]);
@@ -374,24 +385,48 @@ async function restoreBackup(file){
  for(const raw of obj.history){let t=trackObject(raw);if(t&&!historyKnown.has(String(t.id))){history.push({...t,sourceLabel:raw.sourceLabel||"",sourceUrl:raw.sourceUrl||""});historyKnown.add(String(t.id));recovered++}}
  for(const raw of Array.isArray(obj.sources)?obj.sources:[]){const url=soundcloudUrl(raw?.url||"");if(url){
   const existing=sources.find(s=>s.url===url);
-  if(!existing){const src=newSource(url,raw.label);src.trackIds=Array.isArray(raw.trackIds)?raw.trackIds:[];sources.push(src)}
-  else{existing.trackIds=[...new Set([...(existing.trackIds||[]),...(Array.isArray(raw.trackIds)?raw.trackIds:[])])]}
+  if(!existing){const src=newSource(url,raw.label,typeof raw.artist==="string"?knownArtist(raw.artist):"");src.trackIds=Array.isArray(raw.trackIds)?raw.trackIds:[];sources.push(src)}
+  else{existing.trackIds=[...new Set([...(existing.trackIds||[]),...(Array.isArray(raw.trackIds)?raw.trackIds:[])])];if(!existing.artist&&typeof raw.artist==="string")existing.artist=knownArtist(raw.artist)}
  }}
  persist();updateKPIs();renderSources();renderHistory();return {added,recovered}
 }
+function refreshSoundCloudArtists(){
+ const candidates=$("scArtistCandidates"),select=$("scTargetCandidates");
+ const names=spotifyArtists();
+ for(const root of [candidates,select]){
+  root.replaceChildren(...names.map(name=>{const opt=document.createElement("option");opt.value=name;return opt}))
+ }
+ $("scSpotifyArtistCount").textContent=names.length.toLocaleString("de-CH")+" Artists aus dem Spotify-Pool";
+}
 function bind(){
- document.querySelectorAll("#scNav [data-sc-tab]").forEach(button=>button.onclick=()=>setPanel(button.dataset.scTab));
+ refreshSoundCloudArtists();
+ document.querySelectorAll("#scNav [data-sc-tab]").forEach(button=>button.onclick=()=>{refreshSoundCloudArtists();setPanel(button.dataset.scTab)});
+ $("scShuffleScope").onchange=()=>{$("scTargetArtistWrap").hidden=$("scShuffleScope").value!=="artist"};
+ $("scTargetArtist").oninput=()=>{};
+ $("scTargetArtistWrap").hidden=$("scShuffleScope").value!=="artist";
  $("scRoll").onclick=chooseSong;
  $("scImportAll").onclick=batchImport;
  $("scStopImport").onclick=()=>{stopImport=true;state("Stop wird nach der aktuellen Quelle ausgeführt.")};
  $("scAddSources").onclick=()=>{
+  const artist=knownArtist($("scArtistPick").value.trim());
+  if(!artist){state("Bitte zuerst einen Artist aus der Spotify-Artist-Liste wählen.");return}
   const lines=[...new Set($("scBulkLinks").value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean))];
   if(lines.length>200){state("Bitte höchstens 200 Quellen auf einmal hinzufügen.");return}
-  let added=0,invalid=0,duplicate=0;
-  for(const line of lines){if(!soundcloudUrl(line)){invalid++;continue}if(addSource(line))added++;else duplicate++}
+  if(!lines.length){state("Bitte mindestens einen SoundCloud-Link einfügen.");return}
+  let added=0,invalid=0,duplicate=0,linked=0,conflicts=0;
+  for(const line of lines){
+   const url=soundcloudUrl(line);
+   if(!url){invalid++;continue}
+   const existing=sources.find(s=>s.url===url);
+   if(existing){
+    if(existing.artist&&n(existing.artist)!==n(artist)){conflicts++;continue}
+    if(!existing.artist){existing.artist=artist;linked++}
+    else duplicate++;
+   }else if(addSource(url,"",artist))added++;
+  }
   try{save(K.sources,sources)}catch(e){state("Speicherfehler: "+e.message);return}
   $("scBulkLinks").value="";renderSources();updateKPIs();
-  state(added+" Quellen hinzugefügt, "+duplicate+" Duplikate, "+invalid+" ungültige Links.")
+  state(artist+": "+added+" neue Links · "+linked+" bereits vorhandene zugeordnet · "+duplicate+" Duplikate · "+conflicts+" anderweitig zugeordnet · "+invalid+" ungültig. Klicke «Neue Quellen importieren», um Songs zu laden.");
  };
  $("scSourceSearch").oninput=renderSources;$("scSourceFilter").onchange=renderSources;
  $("scLibrarySearch").oninput=renderLibrary;$("scLibraryFilter").onchange=renderLibrary;
