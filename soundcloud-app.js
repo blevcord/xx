@@ -15,7 +15,8 @@ const SC_RESET_KEYS=[
  K.library,K.history,K.sources,
  "sc_tracks_v1","sc_history_v1","sc_sources_v1",
  "scArtistNamesV1","scArtistProfilesV1","scArtistTrackMapV1","scArtistChecksV1",
- "scResearchedSourcesAppliedNov24v2"
+ "scResearchedSourcesAppliedNov24v2",
+ "scSelectedDiscoveryArtistV1","scArtistDrawHistoryV1"
 ];
 const SC_SEED_KEYS=[
  "scResearchVerifiedNov24V3","scResearchVerifiedNov24V4",
@@ -39,7 +40,7 @@ try{
    SoundCloud links remain separate records linked to these artists. */
 function spotifyArtists(){
  const stored=storage("artists",null);
- const fallbacks=Array.isArray(stored)?stored:[
+ const fallbacks=Array.isArray(stored)?stored:(typeof artists!=="undefined"&&Array.isArray(artists))?artists:[
   ...(Array.isArray(window.SPOTIFY_MAINSTREAM_2026)?window.SPOTIFY_MAINSTREAM_2026:[]),
   ...(Array.isArray(window.SPOTIFY_INDIE_2026)?window.SPOTIFY_INDIE_2026:[]),
   ...(Array.isArray(window.SPOTIFY_RAVE_RETRO_2026)?window.SPOTIFY_RAVE_RETRO_2026:[])
@@ -185,6 +186,77 @@ function persist(){
 }
 try{persist();if(scResearchPending)localStorage.setItem(scResearchKey,"done");if(scResearchV4Pending)localStorage.setItem(scResearchV4Key,"done")}catch(e){console.warn("SoundCloud migration storage:",e)}
 let tab="shuffle",activeSource=null,isImporting=false,stopImport=false;
+let selectedDiscoveryArtist=knownArtist(storage("scSelectedDiscoveryArtistV1",""));
+let discoveryArtistHistory=storage("scArtistDrawHistoryV1",[]);
+if(!Array.isArray(discoveryArtistHistory))discoveryArtistHistory=[];
+function selectedSources(){return sources.filter(s=>n(s.artist)===n(selectedDiscoveryArtist))}
+function renderDiscoveryArtist(){
+ const chosen=knownArtist(selectedDiscoveryArtist);
+ const root=$("scArtistAssignBox");
+ root.hidden=!chosen;
+ $("scShuffleCurrentSong").hidden=!chosen;
+ if(!chosen){$("scCurrentTrack").textContent="Ready for a new artist?";$("scCurrentUploader").textContent="Shuffle drücken und danach SoundCloud-Accounts zuweisen.";return}
+ $("scDiscoveryArtistName").textContent=chosen;
+ $("scCurrentSource").textContent="AUS DEM SPOTIFY-ARTIST-POOL";
+ $("scCurrentTrack").textContent=chosen;
+ const linked=selectedSources(),playable=new Set(linked.flatMap(s=>sourceTracks(s).map(t=>String(t.id)))).size;
+ $("scCurrentUploader").textContent=linked.length+" Account-/Playlist-Links · "+playable+" importierte Tracks";
+ $("scShuffleCurrentSong").disabled=!linked.length||!playable;
+ const rootList=$("scDiscoverySources");
+ rootList.replaceChildren();
+ if(!linked.length){rootList.textContent="Noch keine SoundCloud-Accounts zugeordnet. Trage hier einen oder mehrere Links ein.";return}
+ for(const src of linked){
+  const line=document.createElement("div");
+  line.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
+  const url=document.createElement("a");url.href=src.url;url.target="_blank";url.rel="noopener noreferrer";url.textContent=src.label;url.style.overflowWrap="anywhere";
+  const tag=document.createElement("small");tag.textContent=sourceTracks(src).length+" Tracks · "+(src.status==="failed"?"Import fehlgeschlagen":src.status==="ready"?"importiert":"noch nicht importiert");
+  line.append(url,tag);rootList.append(line)
+ }
+}
+function drawDiscoveryArtist(){
+ const all=spotifyArtists();
+ if(!all.length){state("Noch keine Artists in deiner Spotify-Liste.");return false}
+ const recent=new Set(discoveryArtistHistory.slice(-10).map(n));
+ let pool=all.filter(name=>!recent.has(n(name)));
+ if(!pool.length)pool=all;
+ selectedDiscoveryArtist=sample(pool);
+ discoveryArtistHistory.push(n(selectedDiscoveryArtist));
+ if(discoveryArtistHistory.length>100)discoveryArtistHistory=discoveryArtistHistory.slice(-100);
+ save("scSelectedDiscoveryArtistV1",selectedDiscoveryArtist);
+ save("scArtistDrawHistoryV1",discoveryArtistHistory);
+ $("scDiscoveryLinks").value="";
+ $("scDirectLink").hidden=true;
+ $("scCover").hidden=true;
+ $("scWidget").hidden=true;
+ $("scWidget").removeAttribute("src");
+ $("scArtistAssignBox").hidden=false;
+ renderDiscoveryArtist();
+ state(selectedDiscoveryArtist+" gezogen. Du kannst jetzt direkt SoundCloud-Accounts für diesen Artist zuweisen oder nochmal shufflen.");
+ return true
+}
+function linkSourcesToArtist(artist,text){
+ const known=knownArtist(artist),lines=[...new Set(String(text||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];
+ if(!known)return {error:"Artist nicht in deiner Spotify-Liste."};
+ if(!lines.length)return {error:"Füge mindestens einen SoundCloud-Link ein."};
+ if(lines.length>200)return {error:"Maximal 200 Links auf einmal."};
+ let added=0,duplicate=0,linked=0,invalid=0,conflicts=0;
+ for(const line of lines){
+  const url=soundcloudUrl(line);
+  if(!url){invalid++;continue}
+  const existing=sources.find(src=>src.url===url);
+  if(existing){
+   if(existing.artist&&n(existing.artist)!==n(known)){conflicts++;continue}
+   if(!existing.artist){existing.artist=known;linked++}else duplicate++;
+  }else if(addSource(url,"",known))added++;
+ }
+ try{save(K.sources,sources)}catch(e){return {error:"Speicherfehler: "+e.message}}
+ renderSources();updateKPIs();renderDiscoveryArtist();
+ return {added,duplicate,linked,invalid,conflicts}
+}
+function announceLinked(artist,r){
+ return r.error?r.error:artist+": "+r.added+" neue Links · "+r.linked+" bereits vorhandene zugeordnet · "+r.duplicate+" Duplikate · "+r.conflicts+" bereits anderen Artists zugeordnet · "+r.invalid+" ungültige Links. Zum Laden der Songs auf «Tracks importieren» drücken."
+}
+
 function artistGroups(){
  const groups=new Map(),allowed=new Set(spotifyArtists().map(n));
  for(const source of sources){
@@ -229,14 +301,14 @@ function play(track,source){
  state("Song gefunden · "+history.length+" SoundCloud-Shuffles bisher.");
  updateKPIs()
 }
-function chooseSong(){
- const listened=historySet(),single=$("scShuffleScope").value==="artist";
+function chooseSong(forArtist=""){
+ const listened=historySet(),single=!!forArtist;
  let options=artistGroups().map(group=>({
   artist:group.artist,
   tracks:[...group.tracks.values()].filter(x=>!listened.has(String(x.track.id)))
  })).filter(x=>x.tracks.length);
  if(single){
-  const selected=knownArtist($("scTargetArtist").value.trim());
+  const selected=knownArtist(forArtist);
   if(!selected){state("Wähle zuerst einen Artist aus deiner Spotify-Artist-Liste.");return false}
   options=options.filter(x=>n(x.artist)===n(selected));
   if(!options.length){state("Für "+selected+" sind noch keine ungehörten Songs importiert. Füge im Account-Tab einen oder mehrere SoundCloud-Links hinzu und importiere sie.");return false}
@@ -289,7 +361,7 @@ async function importSource(source){
    assoc.add(String(track.id))
   }
   source.trackIds=[...assoc];source.status="ready";source.error="";source.checkedAt=Date.now();
-  persist();updateKPIs();renderSources();
+  persist();updateKPIs();renderSources();renderDiscoveryArtist();
   return {count:tracks.length,added}
  }catch(err){
   source.status="failed";source.error=String(err.message||err);source.checkedAt=Date.now();
@@ -298,10 +370,10 @@ async function importSource(source){
   throw err
  }
 }
-async function batchImport(){
+async function batchImport(onlyArtist=""){
  if(isImporting)return;
  isImporting=true;stopImport=false;$("scImportAll").disabled=true;
- const pending=sources.filter(s=>s.status!=="ready"||!(s.trackIds||[]).length);
+ const pending=sources.filter(s=>(!onlyArtist||n(s.artist)===n(onlyArtist))&&(s.status!=="ready"||!(s.trackIds||[]).length));
  let completed=0,added=0,failed=0;
  try{
   for(const s of pending){
@@ -311,7 +383,7 @@ async function batchImport(){
    completed++
   }
   state((stopImport?"Gestoppt. ":"")+completed+" Quellen geprüft · "+added+" neue Tracks · "+failed+" nicht lesbar. Verfügbare Songs sind gespeichert.");
- }finally{isImporting=false;$("scImportAll").disabled=false;renderSources();updateKPIs()}
+ }finally{isImporting=false;$("scImportAll").disabled=false;renderSources();updateKPIs();renderDiscoveryArtist()}
 }
 function sourceRow(source){
  const div=document.createElement("div");div.className="sc-source-row";
@@ -419,42 +491,31 @@ async function restoreBackup(file){
  persist();updateKPIs();renderSources();renderHistory();return {added,recovered}
 }
 function refreshSoundCloudArtists(){
- const candidates=$("scArtistCandidates"),select=$("scTargetCandidates");
+ const candidates=$("scArtistCandidates");
  const names=spotifyArtists();
- for(const root of [candidates,select]){
-  root.replaceChildren(...names.map(name=>{const opt=document.createElement("option");opt.value=name;return opt}))
- }
+ candidates.replaceChildren(...names.map(name=>{const opt=document.createElement("option");opt.value=name;return opt}));
  $("scSpotifyArtistCount").textContent=names.length.toLocaleString("de-CH")+" Artists aus dem Spotify-Pool";
+ $("scDiscoveryPoolSize").textContent=names.length.toLocaleString("de-CH")+" Artists im Zufallspool";
 }
 function bind(){
  refreshSoundCloudArtists();
  document.querySelectorAll("#scNav [data-sc-tab]").forEach(button=>button.onclick=()=>{refreshSoundCloudArtists();setPanel(button.dataset.scTab)});
- $("scShuffleScope").onchange=()=>{$("scTargetArtistWrap").hidden=$("scShuffleScope").value!=="artist"};
- $("scTargetArtist").oninput=()=>{};
- $("scTargetArtistWrap").hidden=$("scShuffleScope").value!=="artist";
- $("scRoll").onclick=chooseSong;
- $("scImportAll").onclick=batchImport;
+ $("scRoll").onclick=drawDiscoveryArtist;
+ $("scShuffleCurrentSong").onclick=()=>{if(selectedDiscoveryArtist)chooseSong(selectedDiscoveryArtist)};
+ $("scDiscoveryAdd").onclick=()=>{
+  if(!selectedDiscoveryArtist){state("Zuerst einen Artist shufflen.");return}
+  const result=linkSourcesToArtist(selectedDiscoveryArtist,$("scDiscoveryLinks").value);
+  if(!result.error)$("scDiscoveryLinks").value="";
+  state(announceLinked(selectedDiscoveryArtist,result));
+ };
+ $("scImportAll").onclick=()=>batchImport();
  $("scStopImport").onclick=()=>{stopImport=true;state("Stop wird nach der aktuellen Quelle ausgeführt.")};
  $("scAddSources").onclick=()=>{
   const artist=knownArtist($("scArtistPick").value.trim());
   if(!artist){state("Bitte zuerst einen Artist aus der Spotify-Artist-Liste wählen.");return}
-  const lines=[...new Set($("scBulkLinks").value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean))];
-  if(lines.length>200){state("Bitte höchstens 200 Quellen auf einmal hinzufügen.");return}
-  if(!lines.length){state("Bitte mindestens einen SoundCloud-Link einfügen.");return}
-  let added=0,invalid=0,duplicate=0,linked=0,conflicts=0;
-  for(const line of lines){
-   const url=soundcloudUrl(line);
-   if(!url){invalid++;continue}
-   const existing=sources.find(s=>s.url===url);
-   if(existing){
-    if(existing.artist&&n(existing.artist)!==n(artist)){conflicts++;continue}
-    if(!existing.artist){existing.artist=artist;linked++}
-    else duplicate++;
-   }else if(addSource(url,"",artist))added++;
-  }
-  try{save(K.sources,sources)}catch(e){state("Speicherfehler: "+e.message);return}
-  $("scBulkLinks").value="";renderSources();updateKPIs();
-  state(artist+": "+added+" neue Links · "+linked+" bereits vorhandene zugeordnet · "+duplicate+" Duplikate · "+conflicts+" anderweitig zugeordnet · "+invalid+" ungültig. Klicke «Neue Quellen importieren», um Songs zu laden.");
+  const result=linkSourcesToArtist(artist,$("scBulkLinks").value);
+  if(!result.error)$("scBulkLinks").value="";
+  state(announceLinked(artist,result));
  };
  $("scSourceSearch").oninput=renderSources;$("scSourceFilter").onchange=renderSources;
  $("scLibrarySearch").oninput=renderLibrary;$("scLibraryFilter").onchange=renderLibrary;
@@ -495,7 +556,12 @@ function bind(){
    location.reload();
   }catch(error){state("SoundCloud konnte nicht zurückgesetzt werden: "+error.message)}
  };
- $("scAutoCheck").onclick=async()=>{if(!sources.length){setPanel("accounts");state("Füge zunächst SoundCloud-Quellen hinzu.");return}if(!chooseSong()){setPanel("accounts");await batchImport();setPanel("shuffle");chooseSong()}};
+ $("scAutoCheck").onclick=async()=>{
+  if(!selectedDiscoveryArtist){state("Zuerst einen Artist shufflen.");return}
+  if(!selectedSources().length){state("Füge zuerst mindestens einen SoundCloud-Link für "+selectedDiscoveryArtist+" hinzu.");return}
+  await batchImport(selectedDiscoveryArtist);
+  state("Quellen für "+selectedDiscoveryArtist+" geprüft. Wenn Tracks verfügbar sind, kannst du jetzt einen Song shufflen.");
+ };
 }
-bind();updateKPIs();renderSources();renderStats();setPanel("shuffle");
+bind();updateKPIs();renderSources();renderStats();setPanel("shuffle");renderDiscoveryArtist();
 })();
