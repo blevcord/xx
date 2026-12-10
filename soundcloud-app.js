@@ -7,6 +7,34 @@ const save=(key,value)=>localStorage.setItem(key,JSON.stringify(value));
 const n=s=>String(s??"").normalize("NFKC").trim().toLowerCase();
 const sample=arr=>arr[Math.floor(Math.random()*arr.length)];
 const K={library:"scLibraryV1",history:"scHistoryV1",sources:"scSourcesV2"};
+/* One-time clean slate requested 2026-12-10.
+   Remove only SoundCloud-specific browser state; Spotify history, artists,
+   authorization and GitHub sync stay untouched. */
+const SC_FRESH_START_KEY="scCleanSlate20261210V1";
+const SC_RESET_KEYS=[
+ K.library,K.history,K.sources,
+ "sc_tracks_v1","sc_history_v1","sc_sources_v1",
+ "scArtistNamesV1","scArtistProfilesV1","scArtistTrackMapV1","scArtistChecksV1",
+ "scResearchedSourcesAppliedNov24v2"
+];
+const SC_SEED_KEYS=[
+ "scResearchVerifiedNov24V3","scResearchVerifiedNov24V4",
+ "scSourcesArtistMapping20261210V1"
+];
+function clearAllSoundCloudStorage(){
+ // An explicit empty array prevents old preset/archive accounts being
+ // re-imported by the legacy migrations or research additions.
+ for(const key of SC_RESET_KEYS)localStorage.removeItem(key);
+ localStorage.setItem(K.library,"[]");
+ localStorage.setItem(K.history,"[]");
+ localStorage.setItem(K.sources,"[]");
+ for(const key of SC_SEED_KEYS)localStorage.setItem(key,"done");
+ localStorage.setItem(SC_FRESH_START_KEY,"done");
+}
+try{
+ if(localStorage.getItem(SC_FRESH_START_KEY)!=="done")clearAllSoundCloudStorage();
+}catch(error){console.error("SoundCloud fresh start failed:",error)}
+
 /* Use the same artist pool as Spotify, including manually added/removed names.
    SoundCloud links remain separate records linked to these artists. */
 function spotifyArtists(){
@@ -459,6 +487,14 @@ function bind(){
  };
  $("scReset").onclick=clearSoundCloudHistory;
  $("scHistoryReset").onclick=clearSoundCloudHistory;
+ $("scClearAll").onclick=()=>{
+  if(!window.confirm("Wirklich ALLE SoundCloud-Accounts, Quellen, Tracks, Verlauf und Statistiken löschen? Deine Spotify-Daten bleiben erhalten."))return;
+  if(!window.confirm("Letzte Bestätigung: SoundCloud komplett von vorne beginnen? Diese Daten können ohne eigenes Backup nicht wiederhergestellt werden."))return;
+  try{
+   clearAllSoundCloudStorage();
+   location.reload();
+  }catch(error){state("SoundCloud konnte nicht zurückgesetzt werden: "+error.message)}
+ };
  $("scAutoCheck").onclick=async()=>{if(!sources.length){setPanel("accounts");state("Füge zunächst SoundCloud-Quellen hinzu.");return}if(!chooseSong()){setPanel("accounts");await batchImport();setPanel("shuffle");chooseSong()}};
 }
 bind();updateKPIs();renderSources();renderStats();setPanel("shuffle");
