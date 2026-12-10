@@ -200,15 +200,11 @@ html[data-platform="soundcloud"] #spotifyMain,html:not([data-platform="soundclou
  <button data-sc-tab="settings">Einstellungen</button>
 </nav>
 <section data-sc-panel="shuffle" class="sc-home">
- <header class="sc-section-heading"><small>01 / DISCOVERY</small><h2>Shuffle.</h2><p>Dieselbe Artist-Liste wie Spotify: Ein zufälliger Artist, dann ein zufälliger ungehörter Song aus allen verknüpften SoundCloud-Accounts, Archiven und Playlists.</p></header>
+ <header class="sc-section-heading"><small>01 / DISCOVERY</small><h2>Artist Shuffle.</h2><p>Drücke Shuffle: Du bekommst einen zufälligen Artist aus deiner kompletten Spotify-Liste. Danach kannst du ihm direkt einen oder mehrere SoundCloud-Accounts, Archive oder Playlists zuordnen.</p></header>
  <div class="sc-card" style="margin:12px 0 18px">
-  <label for="scShuffleScope">Shuffle-Modus</label>
-  <select id="scShuffleScope"><option value="all">Alle Artists – wie Spotify</option><option value="artist">Nur einen Artist shufflen</option></select>
-  <div id="scTargetArtistWrap" hidden style="margin-top:12px">
-   <label for="scTargetArtist">Artist aus der Spotify-Liste wählen</label>
-   <input id="scTargetArtist" list="scTargetCandidates" autocomplete="off" placeholder="Artist-Name">
-   <datalist id="scTargetCandidates"></datalist>
-  </div>
+  <strong>Artist-Zufallsgenerator</strong>
+  <p id="scDiscoveryPoolSize">Spotify-Artist-Pool wird geladen …</p>
+  <p>Auch Artists ohne SoundCloud-Account können gezogen werden. Die letzten zehn Artists werden möglichst nicht wiederholt.</p>
  </div>
  <div class="sc-kpi-row">
    <div><b id="scTotalSources">0</b><span>Quellen</span></div>
@@ -220,19 +216,30 @@ html[data-platform="soundcloud"] #spotifyMain,html:not([data-platform="soundclou
  <div class="sc-nowplaying">
   <div class="sc-now-art"><div class="sc-vinyl"><span>SC</span></div><img id="scCover" alt="Track Artwork" hidden></div>
   <div class="sc-now-detail">
-   <span class="sc-eyebrow">NOW DISCOVERING</span>
-   <p id="scCurrentSource" class="sc-source-caption">SoundCloud / Archive</p>
-   <h3 id="scCurrentTrack">Ready for something new?</h3>
-   <p id="scCurrentUploader">Deine nächste zufällige Entdeckung</p>
+   <span class="sc-eyebrow">RANDOM ARTIST</span>
+   <p id="scCurrentSource" class="sc-source-caption">Aus deinem Spotify-Artist-Pool</p>
+   <h3 id="scCurrentTrack">Ready for a new artist?</h3>
+   <p id="scCurrentUploader">Shuffle drücken und anschliessend Links zuweisen</p>
    <div class="sc-actions">
-    <button id="scRoll" class="sc-primary">Shuffle <span aria-hidden="true">↻</span></button>
+    <button id="scRoll" class="sc-primary">Artist shufflen <span aria-hidden="true">↻</span></button>
+    <button id="scShuffleCurrentSong" class="secondary" hidden>Song dieses Artists shufflen</button>
     <a id="scDirectLink" target="_blank" rel="noopener noreferrer" hidden>Auf SoundCloud öffnen ↗</a>
    </div>
   </div>
  </div>
- <div id="scMessage" role="status" aria-live="polite" class="sc-status">SoundCloud nutzt denselben Artist-Pool wie Spotify. Verknüpfe Accounts und importiere ihre Songs im Tab «Accounts &amp; Playlists».</div>
+ <div id="scMessage" role="status" aria-live="polite" class="sc-status">Drücke «Artist shufflen», um den ersten Zufallsartist zu ziehen.</div>
+ <div id="scArtistAssignBox" class="sc-card" hidden style="margin-top:14px">
+  <h3>SoundCloud-Accounts für <span id="scDiscoveryArtistName"></span></h3>
+  <p>Füge mehrere SoundCloud-Profil-, Archive-, Playlist- oder Track-Links ein. Ein Link pro Zeile. Alle werden demselben Artist zugeordnet.</p>
+  <textarea id="scDiscoveryLinks" rows="4" spellcheck="false" placeholder="https://soundcloud.com/hauptaccount&#10;https://soundcloud.com/archiveaccount&#10;https://soundcloud.com/uploader/sets/unreleased"></textarea>
+  <div class="sc-actions">
+   <button id="scDiscoveryAdd">Accounts zuweisen</button>
+   <button id="scAutoCheck" class="secondary">Tracks importieren</button>
+  </div>
+  <div id="scDiscoverySources" style="margin-top:12px"></div>
+  <p>Du kannst sofort wieder shufflen, ohne Links zuzuweisen. Bereits zugeordnete Accounts bleiben gespeichert. Manche SoundCloud-Accounts lassen sich nur teilweise importieren.</p>
+ </div>
  <iframe id="scWidget" hidden title="SoundCloud Player" allow="autoplay" class="sc-player"></iframe>
- <div class="sc-bottom-actions"><button class="secondary" id="scAutoCheck">Quellen automatisch prüfen &amp; Shuffle starten</button><p>SoundCloud kann nicht jede Account-Discografie automatisch auslesen. Öffentliche Einzeltracks und Playlists sind zuverlässiger.</p></div>
 </section>
 <section data-sc-panel="accounts" hidden>
  <header class="sc-section-heading"><small>02 / SOURCES</small><h2>Artist-Accounts &amp; Playlists.</h2><p>Ordne einem Artist beliebig viele SoundCloud-Accounts, Archive, Playlists oder Einzeltracks zu. Die Artist-Liste kommt direkt aus deinem Spotify-Generator.</p></header>
@@ -463,4 +470,4 @@ $('importHistory').onchange=async()=>{
 };
 $('restore').onchange=async()=>{try{let j=JSON.parse(await $('restore').files[0].text());if(!Array.isArray(j.artists)||!j.artists.every(x=>typeof x==='string')||!Array.isArray(j.history)||!j.history.every(x=>typeof x.artist==='string'&&typeof x.name==='string'))throw Error('Ungültiges Backup');if(!confirm('Artists und Verlauf aus Backup übernehmen?'))return;const beforeArtists=new Set(artists.map(norm));const afterArtists=new Set(j.artists.map(norm));for(const name of artists)if(!afterArtists.has(norm(name)))recordArtistChoice(name,'removed');for(const name of j.artists)if(!beforeArtists.has(norm(name)))recordArtistChoice(name,'active');artists=j.artists;history=j.history;profiles=j.profiles||{};cache=j.cache||{};put('history',history);put('v4profiles',profiles);persist();saveArtists()}catch(e){alert(e.message)}};refreshDashboard();
 
-</script><script src="spotify-sync.js?v=20261207-artist-removal-v1"></script><script src="soundcloud-sources.js"></script><script src="soundcloud-app.js?v=clean-slate-20261210-v1"></script></html>
+</script><script src="spotify-sync.js?v=20261207-artist-removal-v1"></script><script src="soundcloud-sources.js"></script><script src="soundcloud-app.js?v=artist-first-shuffle-20261210-v2"></script></html>
