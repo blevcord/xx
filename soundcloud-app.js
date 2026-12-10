@@ -186,6 +186,8 @@ function persist(){
 }
 try{persist();if(scResearchPending)localStorage.setItem(scResearchKey,"done");if(scResearchV4Pending)localStorage.setItem(scResearchV4Key,"done")}catch(e){console.warn("SoundCloud migration storage:",e)}
 let tab="shuffle",activeSource=null,isImporting=false,stopImport=false;
+const pendingSourceImports=new Set();
+let autoImportJob=null;
 let selectedDiscoveryArtist=knownArtist(storage("scSelectedDiscoveryArtistV1",""));
 let discoveryArtistHistory=storage("scArtistDrawHistoryV1",[]);
 if(!Array.isArray(discoveryArtistHistory))discoveryArtistHistory=[];
@@ -197,8 +199,9 @@ function renderDiscoveryArtist(){
  if(!chosen)return;
  $("scDiscoveryArtistName").textContent=chosen;
  const linked=selectedSources(),playable=new Set(linked.flatMap(s=>sourceTracks(s).map(t=>String(t.id)))).size;
- $("scDiscoverySummary").textContent=linked.length+" Account-/Playlist-Links · "+playable+" importierte Tracks";
- $("scShuffleCurrentSong").disabled=!linked.length||!playable;
+ const loading=linked.filter(s=>s.status==="loading"||pendingSourceImports.has(s.url)).length;
+ $("scDiscoverySummary").textContent=linked.length+" Account-/Playlist-Links · "+playable+" verfügbare Tracks"+(loading?" · "+loading+" werden gerade geladen":"");
+ $("scShuffleCurrentSong").disabled=!playable;
  const rootList=$("scDiscoverySources");
  rootList.replaceChildren();
  if(!linked.length){rootList.textContent="Noch keine SoundCloud-Accounts zugeordnet. Trage hier einen oder mehrere Links ein.";return}
@@ -239,6 +242,7 @@ function linkSourcesToArtist(artist,text){
  if(!lines.length)return {error:"Füge mindestens einen SoundCloud-Link ein."};
  if(lines.length>200)return {error:"Maximal 200 Links auf einmal."};
  let added=0,duplicate=0,linked=0,invalid=0,conflicts=0;
+ const importUrls=[];
  for(const line of lines){
   const url=soundcloudUrl(line);
   if(!url){invalid++;continue}
@@ -246,14 +250,15 @@ function linkSourcesToArtist(artist,text){
   if(existing){
    if(existing.artist&&n(existing.artist)!==n(known)){conflicts++;continue}
    if(!existing.artist){existing.artist=known;linked++}else duplicate++;
-  }else if(addSource(url,"",known))added++;
+   if(existing.status!=="ready"||!sourceTracks(existing).length)importUrls.push(url);
+  }else if(addSource(url,"",known)){added++;importUrls.push(url)}
  }
  try{save(K.sources,sources)}catch(e){return {error:"Speicherfehler: "+e.message}}
  renderSources();updateKPIs();renderDiscoveryArtist();
- return {added,duplicate,linked,invalid,conflicts}
+ return {added,duplicate,linked,invalid,conflicts,importUrls}
 }
 function announceLinked(artist,r){
- return r.error?r.error:artist+": "+r.added+" neue Links · "+r.linked+" bereits vorhandene zugeordnet · "+r.duplicate+" Duplikate · "+r.conflicts+" bereits anderen Artists zugeordnet · "+r.invalid+" ungültige Links. Zum Laden der Songs auf «Tracks importieren» drücken."
+ return r.error?r.error:artist+": "+r.added+" neue Links · "+r.linked+" bereits vorhandene zugeordnet · "+r.duplicate+" Duplikate · "+r.conflicts+" bereits anderen Artists zugeordnet · "+r.invalid+" ungültige Links."+(r.importUrls?.length?" SoundCloud-Tracks werden automatisch eingelesen.":"")
 }
 
 function artistGroups(){
@@ -369,20 +374,46 @@ async function importSource(source){
   throw err
  }
 }
-async function batchImport(onlyArtist=""){
- if(isImporting)return;
- isImporting=true;stopImport=false;$("scImportAll").disabled=true;
- const pending=sources.filter(s=>(!onlyArtist||n(s.artist)===n(onlyArtist))&&(s.status!=="ready"||!(s.trackIds||[]).length));
- let completed=0,added=0,failed=0;
- try{
-  for(const s of pending){
-   if(stopImport)break;
-   state("Importiere "+(completed+1)+"/"+pending.length+": "+s.label+" …");
-   try{const result=await importSource(s);added+=result.added}catch{failed++}
-   completed++
+/* All reads (automatic on link creation, manual retry and shuffle fallback)
+   share a single serial queue so widgets do not race for SoundCloud metadata. */
+function queueSourceImports(urls){
+ for(const url of urls){
+  if(sources.some(s=>s.url===url))pendingSourceImports.add(url);
+ }
+ if(autoImportJob)return autoImportJob;
+ if(!pendingSourceImports.size)return Promise.resolve({checked:0,added:0,failed:0});
+ const runner=(async()=>{
+  let checked=0,added=0,failed=0;
+  isImporting=true;stopImport=false;$("scImportAll").disabled=true;
+  try{
+   while(pendingSourceImports.size){
+    if(stopImport){pendingSourceImports.clear();break}
+    const url=pendingSourceImports.values().next().value;
+    pendingSourceImports.delete(url);
+    const source=sources.find(s=>s.url===url);
+    if(!source||(source.status==="ready"&&sourceTracks(source).length))continue;
+    state("Lade SoundCloud-Songs automatisch: "+source.label+" …");
+    try{
+     const result=await importSource(source);
+     added+=result.added;
+    }catch(error){
+     failed++;
+     console.warn("SoundCloud-Quelle nicht vollständig lesbar:",source.url,error);
+    }
+    checked++;
+   }
+   if(checked)state((stopImport?"Import gestoppt · ":"")+checked+" SoundCloud-Links geprüft · "+added+" neue Tracks"+(failed?" · "+failed+" nicht lesbar. Für diese bitte einen Playlist- oder Track-Link versuchen.":" · bereit zum Pool-Shuffle."));
+   return {checked,added,failed}
+  }finally{
+   isImporting=false;$("scImportAll").disabled=false;renderSources();updateKPIs();renderDiscoveryArtist();
   }
-  state((stopImport?"Gestoppt. ":"")+completed+" Quellen geprüft · "+added+" neue Tracks · "+failed+" nicht lesbar. Verfügbare Songs sind gespeichert.");
- }finally{isImporting=false;$("scImportAll").disabled=false;renderSources();updateKPIs();renderDiscoveryArtist()}
+ })();
+ autoImportJob=runner;
+ return runner.finally(()=>{if(autoImportJob===runner)autoImportJob=null});
+}
+function batchImport(onlyArtist=""){
+ const pending=sources.filter(s=>(!onlyArtist||n(s.artist)===n(onlyArtist))&&(s.status!=="ready"||!sourceTracks(s).length));
+ return queueSourceImports(pending.map(s=>s.url))
 }
 function sourceRow(source){
  const div=document.createElement("div");div.className="sc-source-row";
@@ -396,7 +427,7 @@ function sourceRow(source){
  const actions=document.createElement("div");actions.className="sc-source-actions";
  const open=document.createElement("a");open.href=source.url;open.target="_blank";open.rel="noopener noreferrer";open.textContent="Öffnen";
  const imp=document.createElement("button");imp.className="secondary";imp.textContent="Importieren";imp.disabled=isImporting||source.status==="loading";
- imp.onclick=async()=>{if(isImporting)return;isImporting=true;imp.disabled=true;state("Lade "+source.label+" …");try{let r=await importSource(source);state(r.added+" neue Tracks aus "+source.label+" gespeichert.")}catch(e){state(source.label+": "+e.message)}finally{isImporting=false;renderSources()}};
+ imp.onclick=async()=>{imp.disabled=true;try{await queueSourceImports([source.url])}finally{renderSources()}};
  const assign=document.createElement("button");assign.className="secondary";assign.textContent=source.artist?"Artist: "+source.artist:"Artist zuordnen";
  assign.title="Diesen SoundCloud-Link einem Artist aus deiner Spotify-Liste zuordnen.";
  assign.onclick=()=>{
@@ -500,22 +531,45 @@ function bind(){
  refreshSoundCloudArtists();
  document.querySelectorAll("#scNav [data-sc-tab]").forEach(button=>button.onclick=()=>{refreshSoundCloudArtists();setPanel(button.dataset.scTab)});
  $("scRoll").onclick=drawDiscoveryArtist;
- $("scPoolRoll").onclick=()=>chooseSong();
- $("scShuffleCurrentSong").onclick=()=>{if(selectedDiscoveryArtist)chooseSong(selectedDiscoveryArtist)};
- $("scDiscoveryAdd").onclick=()=>{
+ $("scPoolRoll").onclick=async()=>{
+  $("scPoolRoll").disabled=true;
+  try{
+   // If links were just assigned, finish their automatic read before shuffling.
+   if(autoImportJob)await autoImportJob;
+   if(!artistGroups().some(g=>[...g.tracks.values()].some(x=>!historySet().has(String(x.track.id))))){
+    const fresh=sources.filter(s=>knownArtist(s.artist)&&s.status==="new");
+    if(fresh.length)await queueSourceImports(fresh.map(s=>s.url));
+   }
+   chooseSong();
+  }finally{$("scPoolRoll").disabled=false}
+ };
+ $("scShuffleCurrentSong").onclick=async()=>{
+  if(!selectedDiscoveryArtist)return;
+  $("scShuffleCurrentSong").disabled=true;
+  try{
+   if(autoImportJob)await autoImportJob;
+   const fresh=selectedSources().filter(s=>s.status==="new");
+   if(fresh.length)await queueSourceImports(fresh.map(s=>s.url));
+   chooseSong(selectedDiscoveryArtist);
+  }finally{renderDiscoveryArtist()}
+ };
+ $("scDiscoveryAdd").onclick=async()=>{
   if(!selectedDiscoveryArtist){state("Zuerst einen Artist shufflen.");return}
-  const result=linkSourcesToArtist(selectedDiscoveryArtist,$("scDiscoveryLinks").value);
+  const chosen=selectedDiscoveryArtist;
+  const result=linkSourcesToArtist(chosen,$("scDiscoveryLinks").value);
   if(!result.error)$("scDiscoveryLinks").value="";
-  state(announceLinked(selectedDiscoveryArtist,result));
+  state(announceLinked(chosen,result));
+  if(result.importUrls?.length)await queueSourceImports(result.importUrls);
  };
  $("scImportAll").onclick=()=>batchImport();
  $("scStopImport").onclick=()=>{stopImport=true;state("Stop wird nach der aktuellen Quelle ausgeführt.")};
- $("scAddSources").onclick=()=>{
+ $("scAddSources").onclick=async()=>{
   const artist=knownArtist($("scArtistPick").value.trim());
   if(!artist){state("Bitte zuerst einen Artist aus der Spotify-Artist-Liste wählen.");return}
   const result=linkSourcesToArtist(artist,$("scBulkLinks").value);
   if(!result.error)$("scBulkLinks").value="";
   state(announceLinked(artist,result));
+  if(result.importUrls?.length)await queueSourceImports(result.importUrls);
  };
  $("scSourceSearch").oninput=renderSources;$("scSourceFilter").onchange=renderSources;
  $("scLibrarySearch").oninput=renderLibrary;$("scLibraryFilter").onchange=renderLibrary;
@@ -552,6 +606,7 @@ function bind(){
   if(!window.confirm("Wirklich ALLE SoundCloud-Accounts, Quellen, Tracks, Verlauf und Statistiken löschen? Deine Spotify-Daten bleiben erhalten."))return;
   if(!window.confirm("Letzte Bestätigung: SoundCloud komplett von vorne beginnen? Diese Daten können ohne eigenes Backup nicht wiederhergestellt werden."))return;
   try{
+   stopImport=true;pendingSourceImports.clear();
    clearAllSoundCloudStorage();
    location.reload();
   }catch(error){state("SoundCloud konnte nicht zurückgesetzt werden: "+error.message)}
@@ -560,7 +615,6 @@ function bind(){
   if(!selectedDiscoveryArtist){state("Zuerst einen Artist shufflen.");return}
   if(!selectedSources().length){state("Füge zuerst mindestens einen SoundCloud-Link für "+selectedDiscoveryArtist+" hinzu.");return}
   await batchImport(selectedDiscoveryArtist);
-  state("Quellen für "+selectedDiscoveryArtist+" geprüft. Wenn Tracks verfügbar sind, kannst du jetzt einen Song shufflen.");
  };
 }
 bind();updateKPIs();renderSources();renderStats();setPanel("shuffle");renderDiscoveryArtist();
