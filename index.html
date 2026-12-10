@@ -200,7 +200,7 @@ html[data-platform="soundcloud"] #spotifyMain,html:not([data-platform="soundclou
  <button data-sc-tab="settings">Einstellungen</button>
 </nav>
 <section data-sc-panel="shuffle" class="sc-home">
- <header class="sc-section-heading"><small>01 / DISCOVERY</small><h2>Artist Shuffle.</h2><p>Drücke Shuffle: Du bekommst einen zufälligen Artist aus deiner kompletten Spotify-Liste. Danach kannst du ihm direkt einen oder mehrere SoundCloud-Accounts, Archive oder Playlists zuordnen.</p></header>
+ <header class="sc-section-heading"><small>01 / DISCOVERY</small><h2>SoundCloud Shuffle.</h2><p>Zwei getrennte Shuffles: «Nächster Artist» zieht einen Artist aus deiner Spotify-Liste, damit du SoundCloud-Accounts zuordnen kannst. «Pool shufflen» zieht einen ungehörten Song aus allen bereits importierten Quellen.</p></header>
  <div class="sc-card" style="margin:12px 0 18px">
   <strong>Artist-Zufallsgenerator</strong>
   <p id="scDiscoveryPoolSize">Spotify-Artist-Pool wird geladen …</p>
@@ -216,25 +216,27 @@ html[data-platform="soundcloud"] #spotifyMain,html:not([data-platform="soundclou
  <div class="sc-nowplaying">
   <div class="sc-now-art"><div class="sc-vinyl"><span>SC</span></div><img id="scCover" alt="Track Artwork" hidden></div>
   <div class="sc-now-detail">
-   <span class="sc-eyebrow">RANDOM ARTIST</span>
-   <p id="scCurrentSource" class="sc-source-caption">Aus deinem Spotify-Artist-Pool</p>
-   <h3 id="scCurrentTrack">Ready for a new artist?</h3>
-   <p id="scCurrentUploader">Shuffle drücken und anschliessend Links zuweisen</p>
+   <span class="sc-eyebrow">SOUNDCLOUD DISCOVERY</span>
+   <p id="scCurrentSource" class="sc-source-caption">Artist-Picker / Song-Pool</p>
+   <h3 id="scCurrentTrack">Ready?</h3>
+   <p id="scCurrentUploader">Artist ziehen oder einen Song aus deinen Quellen shufflen.</p>
    <div class="sc-actions">
-    <button id="scRoll" class="sc-primary">Artist shufflen <span aria-hidden="true">↻</span></button>
-    <button id="scShuffleCurrentSong" class="secondary" hidden>Song dieses Artists shufflen</button>
+    <button id="scRoll" class="sc-primary" type="button">Nächster Artist <span aria-hidden="true">↻</span></button>
+    <button id="scPoolRoll" class="secondary" type="button">Pool shufflen <span aria-hidden="true">↻</span></button>
     <a id="scDirectLink" target="_blank" rel="noopener noreferrer" hidden>Auf SoundCloud öffnen ↗</a>
    </div>
   </div>
  </div>
- <div id="scMessage" role="status" aria-live="polite" class="sc-status">Drücke «Artist shufflen», um den ersten Zufallsartist zu ziehen.</div>
+ <div id="scMessage" role="status" aria-live="polite" class="sc-status">Ziehe mit «Nächster Artist» einen Artist zum Zuordnen von Accounts oder starte mit «Pool shufflen» einen Song aus bereits importierten Quellen.</div>
  <div id="scArtistAssignBox" class="sc-card" hidden style="margin-top:14px">
   <h3>SoundCloud-Accounts für <span id="scDiscoveryArtistName"></span></h3>
+  <p id="scDiscoverySummary">0 Links · 0 Tracks</p>
   <p>Füge mehrere SoundCloud-Profil-, Archive-, Playlist- oder Track-Links ein. Ein Link pro Zeile. Alle werden demselben Artist zugeordnet.</p>
   <textarea id="scDiscoveryLinks" rows="4" spellcheck="false" placeholder="https://soundcloud.com/hauptaccount&#10;https://soundcloud.com/archiveaccount&#10;https://soundcloud.com/uploader/sets/unreleased"></textarea>
   <div class="sc-actions">
    <button id="scDiscoveryAdd">Accounts zuweisen</button>
    <button id="scAutoCheck" class="secondary">Tracks importieren</button>
+   <button id="scShuffleCurrentSong" class="secondary" type="button" disabled>Nur diesen Artist shufflen</button>
   </div>
   <div id="scDiscoverySources" style="margin-top:12px"></div>
   <p>Du kannst sofort wieder shufflen, ohne Links zuzuweisen. Bereits zugeordnete Accounts bleiben gespeichert. Manche SoundCloud-Accounts lassen sich nur teilweise importieren.</p>
@@ -470,4 +472,4 @@ $('importHistory').onchange=async()=>{
 };
 $('restore').onchange=async()=>{try{let j=JSON.parse(await $('restore').files[0].text());if(!Array.isArray(j.artists)||!j.artists.every(x=>typeof x==='string')||!Array.isArray(j.history)||!j.history.every(x=>typeof x.artist==='string'&&typeof x.name==='string'))throw Error('Ungültiges Backup');if(!confirm('Artists und Verlauf aus Backup übernehmen?'))return;const beforeArtists=new Set(artists.map(norm));const afterArtists=new Set(j.artists.map(norm));for(const name of artists)if(!afterArtists.has(norm(name)))recordArtistChoice(name,'removed');for(const name of j.artists)if(!beforeArtists.has(norm(name)))recordArtistChoice(name,'active');artists=j.artists;history=j.history;profiles=j.profiles||{};cache=j.cache||{};put('history',history);put('v4profiles',profiles);persist();saveArtists()}catch(e){alert(e.message)}};refreshDashboard();
 
-</script><script src="spotify-sync.js?v=20261207-artist-removal-v1"></script><script src="soundcloud-sources.js"></script><script src="soundcloud-app.js?v=artist-first-shuffle-20261210-v2"></script></html>
+</script><script src="spotify-sync.js?v=20261207-artist-removal-v1"></script><script src="soundcloud-sources.js"></script><script src="soundcloud-app.js?v=dual-shuffle-20261210-v1"></script></html>
