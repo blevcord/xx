@@ -194,13 +194,10 @@ function renderDiscoveryArtist(){
  const chosen=knownArtist(selectedDiscoveryArtist);
  const root=$("scArtistAssignBox");
  root.hidden=!chosen;
- $("scShuffleCurrentSong").hidden=!chosen;
- if(!chosen){$("scCurrentTrack").textContent="Ready for a new artist?";$("scCurrentUploader").textContent="Shuffle drücken und danach SoundCloud-Accounts zuweisen.";return}
+ if(!chosen)return;
  $("scDiscoveryArtistName").textContent=chosen;
- $("scCurrentSource").textContent="AUS DEM SPOTIFY-ARTIST-POOL";
- $("scCurrentTrack").textContent=chosen;
  const linked=selectedSources(),playable=new Set(linked.flatMap(s=>sourceTracks(s).map(t=>String(t.id)))).size;
- $("scCurrentUploader").textContent=linked.length+" Account-/Playlist-Links · "+playable+" importierte Tracks";
+ $("scDiscoverySummary").textContent=linked.length+" Account-/Playlist-Links · "+playable+" importierte Tracks";
  $("scShuffleCurrentSong").disabled=!linked.length||!playable;
  const rootList=$("scDiscoverySources");
  rootList.replaceChildren();
@@ -229,9 +226,11 @@ function drawDiscoveryArtist(){
  $("scCover").hidden=true;
  $("scWidget").hidden=true;
  $("scWidget").removeAttribute("src");
- $("scArtistAssignBox").hidden=false;
+ $("scCurrentSource").textContent="NEUER ARTIST ZUM ZUORDNEN";
+ $("scCurrentTrack").textContent=selectedDiscoveryArtist;
+ $("scCurrentUploader").textContent="Unten SoundCloud-Accounts zuweisen oder direkt den nächsten Artist ziehen.";
  renderDiscoveryArtist();
- state(selectedDiscoveryArtist+" gezogen. Du kannst jetzt direkt SoundCloud-Accounts für diesen Artist zuweisen oder nochmal shufflen.");
+ state(selectedDiscoveryArtist+" gezogen. Du kannst jetzt direkt SoundCloud-Accounts zuweisen oder mit «Pool shufflen» unabhängig davon einen Song entdecken.");
  return true
 }
 function linkSourcesToArtist(artist,text){
@@ -501,6 +500,7 @@ function bind(){
  refreshSoundCloudArtists();
  document.querySelectorAll("#scNav [data-sc-tab]").forEach(button=>button.onclick=()=>{refreshSoundCloudArtists();setPanel(button.dataset.scTab)});
  $("scRoll").onclick=drawDiscoveryArtist;
+ $("scPoolRoll").onclick=()=>chooseSong();
  $("scShuffleCurrentSong").onclick=()=>{if(selectedDiscoveryArtist)chooseSong(selectedDiscoveryArtist)};
  $("scDiscoveryAdd").onclick=()=>{
   if(!selectedDiscoveryArtist){state("Zuerst einen Artist shufflen.");return}
