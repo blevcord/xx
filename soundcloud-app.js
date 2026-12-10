@@ -7,6 +7,18 @@ const save=(key,value)=>localStorage.setItem(key,JSON.stringify(value));
 const n=s=>String(s??"").normalize("NFKC").trim().toLowerCase();
 const sample=arr=>arr[Math.floor(Math.random()*arr.length)];
 const K={library:"scLibraryV1",history:"scHistoryV1",sources:"scSourcesV2"};
+/* Use the same artist pool as Spotify, including manually added/removed names.
+   SoundCloud links remain separate records linked to these artists. */
+function spotifyArtists(){
+ const stored=storage("artists",null);
+ const fallbacks=Array.isArray(stored)?stored:[
+  ...(Array.isArray(window.SPOTIFY_MAINSTREAM_2026)?window.SPOTIFY_MAINSTREAM_2026:[]),
+  ...(Array.isArray(window.SPOTIFY_INDIE_2026)?window.SPOTIFY_INDIE_2026:[]),
+  ...(Array.isArray(window.SPOTIFY_RAVE_RETRO_2026)?window.SPOTIFY_RAVE_RETRO_2026:[])
+ ];
+ return [...new Map(fallbacks.filter(x=>typeof x==="string"&&x.trim()).map(x=>[n(x),x.trim()])).values()];
+}
+function knownArtist(raw){return spotifyArtists().find(x=>n(x)===n(raw))||""}
 function soundcloudUrl(value){
  if(typeof value!=="string")return null;
  try{
@@ -39,18 +51,22 @@ function srcType(url){
  const arr=new URL(url).pathname.split("/").filter(Boolean);
  return arr.length===1?"Account":arr[1]==="sets"?"Playlist":"Track"
 }
-function newSource(url,label=""){
- return {url,label:label||srcLabel(url),type:srcType(url),trackIds:[],checkedAt:0,status:"new",error:""}
+function newSource(url,label="",artist=""){
+ return {url,label:label||srcLabel(url),artist:artist||"",type:srcType(url),trackIds:[],checkedAt:0,status:"new",error:""}
 }
 let library=(Array.isArray(storage(K.library,[]))?storage(K.library,[]):[]).map(trackObject).filter(Boolean);
 let history=(Array.isArray(storage(K.history,[]))?storage(K.history,[]):[]).map(trackObject).filter(Boolean);
 const oldSources=storage(K.sources,null);
 let sources=Array.isArray(oldSources)?oldSources:[];
-function addSource(input,label=""){
+function addSource(input,label="",artist=""){
  const url=soundcloudUrl(input);
  if(!url)return false;
- if(sources.some(s=>s.url===url))return false;
- sources.push(newSource(url,label));return true
+ const existing=sources.find(s=>s.url===url);
+ if(existing){
+  if(artist&&!existing.artist)existing.artist=knownArtist(artist)||artist;
+  return false;
+ }
+ sources.push(newSource(url,label,artist?knownArtist(artist)||artist:""));return true
 }
 function mergeLegacy(){
  let added=0;
@@ -69,7 +85,7 @@ function mergeLegacy(){
 if(!Array.isArray(oldSources))mergeLegacy();
 
 sources=sources.filter(s=>s&&typeof s==="object"&&soundcloudUrl(s.url||"")).map(s=>({
- ...newSource(soundcloudUrl(s.url),typeof s.label==="string"&&s.label.trim()?s.label.trim():""),
+ ...newSource(soundcloudUrl(s.url),typeof s.label==="string"&&s.label.trim()?s.label.trim():"",typeof s.artist==="string"?s.artist:""),
  trackIds:Array.isArray(s.trackIds)?[...new Set(s.trackIds.filter(x=>typeof x==="string"))]:[],
  status:["ready","failed","new"].includes(s.status)?s.status:"new",
  checkedAt:Number(s.checkedAt)||0,error:typeof s.error==="string"?s.error:""
@@ -96,7 +112,36 @@ if(scResearchV4Pending){
    for(const url of row.urls)addSource(url)
  }
 }
-if(library.length&&!sources.some(s=>s.url===null)){/* unsourced library represented by a virtual pool below */}
+/* Migrate previously researched links to artist associations, without guessing.
+   If the same URL belongs to multiple research artists, leave unassigned. */
+const sourceMapMigration="scSourcesArtistMapping20261210V1";
+if(localStorage.getItem(sourceMapMigration)!=="done"){
+ const references=new Map();
+ const addReference=(raw,artist)=>{
+  const url=soundcloudUrl(raw),actual=knownArtist(artist);
+  if(!url||!actual)return;
+  if(!references.has(url))references.set(url,new Set());
+  references.get(url).add(actual);
+ };
+ const prior=storage("scArtistProfilesV1",{});
+ if(prior&&typeof prior==="object"){
+  for(const [artist,urls] of Object.entries(prior))
+   for(const url of Array.isArray(urls)?urls:[urls])addReference(url,artist);
+ }
+ for(const row of Array.isArray(window.SC_VERIFIED_ARCHIVE_SOURCES)?window.SC_VERIFIED_ARCHIVE_SOURCES:[])
+  for(const url of Array.isArray(row?.urls)?row.urls:[])addReference(url,row.artist);
+ for(const source of sources){
+  if(source.artist)continue;
+  const ref=references.get(source.url);
+  if(ref?.size===1){source.artist=[...ref][0];continue}
+  // Exact username-to-artist match only; never infer from a fuzzy archive name.
+  const slug=new URL(source.url).pathname.split("/").filter(Boolean)[0]||"";
+  const artist=knownArtist(slug.replace(/[-_]/g," "));
+  if(artist)source.artist=artist;
+ }
+ localStorage.setItem(sourceMapMigration,"done");
+}
+if(library.length&&!sources.some(s=>s.url===null)){/* unsourced library kept in library; manual mapping possible */}
 const libraryById=()=>new Map(library.map(t=>[String(t.id),t]));
 const historySet=()=>new Set(history.map(t=>String(t.id)));
 const sourceTracks=(source)=>{
@@ -112,20 +157,21 @@ function persist(){
 }
 try{persist();if(scResearchPending)localStorage.setItem(scResearchKey,"done");if(scResearchV4Pending)localStorage.setItem(scResearchV4Key,"done")}catch(e){console.warn("SoundCloud migration storage:",e)}
 let tab="shuffle",activeSource=null,isImporting=false,stopImport=false;
-function accountGroups(){
- const groups=new Map();
+function artistGroups(){
+ const groups=new Map(),allowed=new Set(spotifyArtists().map(n));
  for(const source of sources){
-  let account;
-  try{account=new URL(source.url).pathname.split("/").filter(Boolean)[0]}catch{continue}
-  const id=n(account);
-  if(!id)continue;
-  if(!groups.has(id))groups.set(id,{url:"https://soundcloud.com/"+account,label:account.replace(/[-_]+/g," "),items:new Map()});
+  const id=n(source.artist);
+  if(!id||!allowed.has(id))continue;
+  if(!groups.has(id))groups.set(id,{artist:knownArtist(source.artist),tracks:new Map()});
   const group=groups.get(id);
-  for(const track of sourceTracks(source))group.items.set(String(track.id),track)
+  for(const track of sourceTracks(source)){
+   if(!group.tracks.has(String(track.id)))group.tracks.set(String(track.id),{track,sources:[]});
+   group.tracks.get(String(track.id)).sources.push(source);
+  }
  }
  return [...groups.values()]
 }
-const accountCount=()=>accountGroups().filter(g=>[...g.items.values()].some(t=>!historySet().has(String(t.id)))).length;
+const accountCount=()=>artistGroups().filter(g=>[...g.tracks.values()].some(x=>!historySet().has(String(x.track.id)))).length;
 function state(text){$("scMessage").textContent=text}
 function setPanel(next){
  tab=next;
@@ -142,10 +188,10 @@ function updateKPIs(){
  for(const [id,v]of stats)$(id).textContent=v.toLocaleString("de-CH");
 }
 function play(track,source){
- const record={...track,sourceUrl:source?.url||"",sourceLabel:source?.label||"Früher importiert",drawnAt:Date.now()};
+ const record={...track,sourceUrl:source?.url||"",sourceLabel:source?.label||"Früher importiert",sourceArtist:source?.artist||"",drawnAt:Date.now()};
  history.push(record);
  try{save(K.history,history)}catch(e){history.pop();state("Browserspeicher voll. Bitte zuerst ein Backup exportieren.");return}
- $("scCurrentSource").textContent=record.sourceLabel;
+ $("scCurrentSource").textContent=record.sourceArtist?(record.sourceArtist+" · "+record.sourceLabel):record.sourceLabel;
  $("scCurrentTrack").textContent=track.title;
  $("scCurrentUploader").textContent=track.artist;
  $("scDirectLink").href=track.url;$("scDirectLink").hidden=false;
@@ -156,24 +202,29 @@ function play(track,source){
  updateKPIs()
 }
 function chooseSong(){
- const listened=historySet();
- const options=accountGroups().map(group=>({
-   source:{url:group.url,label:group.label},
-   tracks:[...group.items.values()].filter(t=>!listened.has(String(t.id)))
+ const listened=historySet(),single=$("scShuffleScope").value==="artist";
+ let options=artistGroups().map(group=>({
+  artist:group.artist,
+  tracks:[...group.tracks.values()].filter(x=>!listened.has(String(x.track.id)))
  })).filter(x=>x.tracks.length);
- // Pre-existing SoundCloud songs without a known upload account remain discoverable.
- const orphan=orphanTracks().filter(t=>!listened.has(String(t.id)));
- if(orphan.length)options.push({source:null,tracks:orphan});
- if(!options.length){
-   state(library.length?"Alle importierten SoundCloud-Songs wurden schon gezogen. Importiere weitere Quellen.":"Noch keine SoundCloud-Songs vorhanden. Öffne Accounts und importiere deine Quellen.");
-   return false
+ if(single){
+  const selected=knownArtist($("scTargetArtist").value.trim());
+  if(!selected){state("Wähle zuerst einen Artist aus deiner Spotify-Artist-Liste.");return false}
+  options=options.filter(x=>n(x.artist)===n(selected));
+  if(!options.length){state("Für "+selected+" sind noch keine ungehörten Songs importiert. Füge im Account-Tab einen oder mehrere SoundCloud-Links hinzu und importiere sie.");return false}
+ }else{
+  // Same as Spotify: choose uniformly among eligible artists, not by account size.
+  const recent=new Set(history.slice(-10).map(t=>n(t.sourceArtist||"")).filter(Boolean));
+  const fresh=options.filter(x=>!recent.has(n(x.artist)));
+  if(fresh.length)options=fresh;
  }
- // Accounts are equally weighted, regardless of their number of playlists or tracks.
- const recent=new Set(history.slice(-7).map(t=>t.sourceUrl||"_old"));
- let pool=options.filter(x=>!recent.has(x.source?.url||"_old"));
- if(!pool.length)pool=options;
- const choice=sample(pool);
- play(sample(choice.tracks),choice.source);
+ if(!options.length){
+  state(sources.length?"Keine ungehörten Songs aus zugeordneten Artists. Ordne Accounts einem Artist zu oder importiere weitere Tracks.":"Noch keine SoundCloud-Accounts vorhanden. Unter Accounts & Playlists Links hinzufügen.");
+  return false
+ }
+ const choice=sample(options),found=sample(choice.tracks);
+ const src=sample(found.sources);
+ play(found.track,{...src,artist:choice.artist});
  return true
 }
 async function widgetGetTracks(url){
