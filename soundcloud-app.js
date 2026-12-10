@@ -209,7 +209,7 @@ function renderDiscoveryArtist(){
   const line=document.createElement("div");
   line.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0";
   const url=document.createElement("a");url.href=src.url;url.target="_blank";url.rel="noopener noreferrer";url.textContent=src.label;url.style.overflowWrap="anywhere";
-  const tag=document.createElement("small");tag.textContent=sourceTracks(src).length+" Tracks · "+(src.status==="failed"?"Import fehlgeschlagen":src.status==="ready"?"importiert":"noch nicht importiert");
+  const tag=document.createElement("small");tag.textContent=sourceTracks(src).length+" Tracks · "+(src.status==="failed"?"Import fehlgeschlagen":src.status==="ready"?"bereit":"noch nicht geprüft");
   line.append(url,tag);rootList.append(line)
  }
 }
@@ -421,12 +421,12 @@ function sourceRow(source){
  const name=document.createElement("strong");name.textContent=source.label;
  const meta=document.createElement("small");
  const count=sourceTracks(source).length;
- meta.textContent=(source.artist||"Nicht zugeordnet")+" · "+source.type+" · "+count+" Songs · "+({ready:"Bereit",failed:"Nicht lesbar",new:"Noch nicht importiert",loading:"Wird gelesen"}[source.status]||"Neu");
+ meta.textContent=(source.artist||"Nicht zugeordnet")+" · "+source.type+" · "+count+" Songs · "+({ready:"Bereit",failed:"Nicht lesbar",new:"Noch nicht geprüft",loading:"Wird automatisch gelesen"}[source.status]||"Neu");
  if(source.error)meta.title=source.error;
  info.append(name,meta);
  const actions=document.createElement("div");actions.className="sc-source-actions";
  const open=document.createElement("a");open.href=source.url;open.target="_blank";open.rel="noopener noreferrer";open.textContent="Öffnen";
- const imp=document.createElement("button");imp.className="secondary";imp.textContent="Importieren";imp.disabled=isImporting||source.status==="loading";
+ const imp=document.createElement("button");imp.className="secondary";imp.textContent="Erneut prüfen";imp.disabled=isImporting||source.status==="loading";
  imp.onclick=async()=>{imp.disabled=true;try{await queueSourceImports([source.url])}finally{renderSources()}};
  const assign=document.createElement("button");assign.className="secondary";assign.textContent=source.artist?"Artist: "+source.artist:"Artist zuordnen";
  assign.title="Diesen SoundCloud-Link einem Artist aus deiner Spotify-Liste zuordnen.";
